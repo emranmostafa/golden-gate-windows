@@ -69,6 +69,7 @@ down Golden Gate's own UI.
 ## Module map
 `main` lifecycle/timers/hooks · `gfx` rendering + `Surface` · `theme` appearance ·
 `menubar` panel · `dock` Dock · `controlcenter` · `calendar` Notification Center ·
+`notifications` reads Windows' notifications ·
 `overlays` Mission Control · `launchpad` · `extras` Spotlight/finder/shake · `fan`
 Downloads · `apps` app+icon enumeration · `menu` popups · `taskbar` hide/restore ·
 `settings` · `util` INI/registry/helpers.

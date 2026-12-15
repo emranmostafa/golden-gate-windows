@@ -37,9 +37,9 @@ marked *to verify*. Our Windows values live in `../DESIGN_SYSTEM.md`.
   has no equivalent trailing power elsewhere).
 
 ## Notification Center (*observed*)
-- Drops from the clock; big time + date, a calendar widget, notifications list.
-- **Our approximation:** matches; "Open Notification Center" hands off to Windows'
-  own notifications.
+- A column at the right edge: notifications stacked per app, then widgets.
+- **Our approximation:** matches, with Windows' notifications and date, clock and
+  month widgets. Banners are Windows' own, moved to the top right.
 
 ## Spotlight (*observed*)
 - Centred floating rounded search panel; type-to-search apps/files/calculator;

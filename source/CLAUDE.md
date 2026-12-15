@@ -62,7 +62,7 @@ profiling (see `docs/PERFORMANCE_AUDIT.md`), never with invented numbers.
 `main.cpp` entry/lifecycle/timers · `gfx.cpp` Direct2D + `Surface` window class ·
 `theme.cpp` light/dark/accent/cursors/wallpaper · `menubar.cpp` top panel ·
 `dock.cpp` Dock · `controlcenter.cpp` Control Center · `calendar.cpp` Notification
-Center · `overlays.cpp` Mission Control · `launchpad.cpp` Launchpad · `extras.cpp`
+Center · `notifications.cpp` reads Windows' notifications · `overlays.cpp` Mission Control · `launchpad.cpp` Launchpad · `extras.cpp`
 Spotlight/cursor-finder/shake · `fan.cpp` Downloads stack · `apps.cpp` app/icon
 enumeration · `menu.cpp` popup menus · `taskbar.cpp` taskbar hide/restore ·
 `settings.cpp` Settings app · `util.cpp` INI/registry/helpers.

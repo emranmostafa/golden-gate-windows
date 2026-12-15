@@ -41,7 +41,7 @@ window controls, NSIS packaging, startup, Explorer-restart recovery, `--restore`
 | Dock | ✅ | perf P0/P1 landed; P2 (DirectComposition) ⬜ gated on profiling |
 | Menu bar / Panel | ✅ | app menus 🟡 fallback |
 | Control Center | ✅ | macOS card grid; brightness needs WMI-capable display |
-| Notification Center | ✅ | drops from the clock; opens Windows notifications |
+| Notification Center | ✅ | macOS-style column at the right edge; lists and clears Windows' notifications; banners at the top right |
 | Mission Control | ✅ | live thumbnails |
 | Launchpad | ✅ | |
 | Spotlight | ✅ | file-content search 🟡 |

@@ -23,6 +23,14 @@ Honest list of what Golden Gate does **not** or **cannot** do, and why.
 - **Now Playing** uses global media keys — works with most players, but there's no
   per-app media routing or (yet) track metadata.
 
+- **Notifications:** Notification Center reads Windows' list, so it needs
+  notification access (Settings → Privacy & security → Notifications). Clicking one
+  opens its app, not the exact message: Windows doesn't hand that link to other apps.
+  Banners are moved to the top right but keep Windows' own design. There are no
+  calendar events: Windows only gives those to packaged apps.
+- **Notification Center's glass** is a blurred picture taken as it opens, so a video
+  playing behind it doesn't move in the glass.
+
 ## Implementation / undocumented surface
 - **Acrylic tint** uses `SetWindowCompositionAttribute`, which is undocumented but
   long-stable. The documented `DWMSBT_TRANSIENTWINDOW` backdrop is wired as a

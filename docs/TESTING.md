@@ -25,7 +25,9 @@ screenshots / profiling):
 
 ## On-device manual checklist
 1. Install per-user; first-run opens Settings; starts at login.
-2. Panel: clock formats, battery %, Control Center, Notification Center from the clock.
+2. Panel: clock formats, battery %, Control Center, Notification Center from the clock
+   (`GoldenGate.exe --test-center` shows it with sample notifications for 6 s, also
+   beside a running copy; `--test-center=open` with a stack opened out).
 3. Glass: switch Clear/Balanced/Tinted and move Opacity/Tint — bar updates live.
 4. Dock: magnify, launch, focus-cycle, pin/unpin, Trash, Downloads; Off/Intellihide/
    Auto-hide; maximize a window (intellihide should hide; reserved mode should not

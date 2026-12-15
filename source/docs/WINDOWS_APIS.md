@@ -18,6 +18,7 @@ injection, no system-file changes.
 | Input | `WH_KEYBOARD_LL`, `RegisterHotKey`, `SendInput`/media keys | shortcuts, Spotlight, Now Playing |
 | Events | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` | active-app tracking |
 | Power/session | `LockWorkStation`, `SetSuspendState`, `shutdown.exe`, `SetThreadExecutionState` | Control Center power, Caffeine |
+| Notifications | `UserNotificationListener` (WinRT), `SetWinEventHook` + `SetWindowPos` | Notification Center list, banners at the top right |
 | Thumbnails | `DwmRegisterThumbnail` | Mission Control live previews |
 | Persistence | INI (`%APPDATA%`), registry helpers | settings, theme/accent, backup |
 

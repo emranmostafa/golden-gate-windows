@@ -9,7 +9,7 @@ Per-component comparison and how close we get. Fidelity: ●●● close · ●�
 | Menu bar | translucent; Apple menu, bold app name, app menus, trailing extras + clock | glass panel, app name, trailing extras + clock, Notification Center from clock; app menus are a standard fallback | ●●○ |
 | Dock | centred floating slab, magnification, running dots, Trash | same, + Downloads stack; fixed-size window internally for perf | ●●● |
 | Control Center | frosted card grid, sliders, Now Playing | same card grid + brightness/volume sliders, power quick action | ●●○ |
-| Notification Center | drops from clock; time/date, calendar, notifications | same; hands off to Windows notifications | ●●● |
+| Notification Center | column at the right edge; notifications, then widgets | same; Windows' notifications stacked per app, date, clock and month widgets | ●●● |
 | Mission Control | live window exposé | live thumbnails via DWM | ●●○ |
 | Launchpad | full-screen app grid | same | ●●● |
 | Spotlight | centred search; apps/files/calc | app search + launch; file-content partial | ●●○ |

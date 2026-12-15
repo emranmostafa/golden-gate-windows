@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.5.0 — Notification Center like macOS
+- **New Notification Center:** clicking the clock slides a column of separate
+  glass cards in from the right edge of that monitor, with nothing behind them,
+  as on macOS. It replaces the single panel that dropped from the clock.
+- **Your notifications in it:** Windows' notifications are listed there with
+  their app icon, text and time, stacked per app. Click a stack to open it out,
+  a notification to go to its app, the x on a card to clear it (or the x next to
+  a heading to clear an app's stack or everything). Clearing also removes them
+  from Windows' own list.
+- **Widgets:** today's date with the week number, an analog clock, and the month
+  with today in red. Weeks start on the day set in Windows' region settings;
+  click the month's name to return to the current month.
+- **Banners at the top right:** Windows' notification banners appear under the
+  panel instead of at the bottom right. They stay Windows' own banners, so
+  buttons and replies keep working.
+- **Clicking the panel or the Dock** closes Notification Center and Control
+  Center, like any other click outside them.
+
 ## v2.4.4 — Full screen stays full screen, popups close on any click
 - **Full screen stays full screen:** the panel and Dock no longer come back over
   a full-screen video or app when something else on that monitor takes the focus
