@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.4.4 — Full screen stays full screen, popups close on any click
+- **Full screen stays full screen:** the panel and Dock no longer come back over
+  a full-screen video or app when something else on that monitor takes the focus
+  (Spotlight, the volume popup, a notification). Chrome, Edge and apps built on
+  them make their full-screen window one pixel shorter in that moment, which
+  Golden Gate took for leaving full screen. Full-screen apps that keep a title
+  bar style are recognised too.
+- **Volume and Wi-Fi popups close on any click outside:** clicking the panel or
+  the Dock now closes them as well, not only clicking another app.
+
 ## v2.4.3 — Spotlight finds every app, right-click menu, popups toggle
 - **Spotlight finds every app:** results are ranked best match first instead of
   the first six in alphabetical order, and an app is found by its name, the
