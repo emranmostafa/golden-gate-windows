@@ -338,7 +338,41 @@ static HWINEVENTHOOK g_flyShowHook = nullptr, g_flyUncloakHook = nullptr;
 static ULONGLONG g_flyLastShown = 0;        // last tick the popup was seen open
 static int g_flyLastPage = -1;              // the page it was showing then (outlives FlyoutStop)
 
+// Windows closes the popup when it loses the focus, but the panel and Dock never
+// take the focus, so clicking them left it open. A mouse hook, there only while the
+// popup is open, notes clicks outside it; FlyoutTick closes it if Windows didn't.
+static HHOOK g_flyMouse = nullptr;
+static bool g_flyOutside = false;           // a click outside the popup has started
+static ULONGLONG g_flyOutsideUp = 0;        // ...and the button was released then
+
+static LRESULT CALLBACK FlyoutMouseHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && g_fly) {
+        if (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN) {
+            // the popup's region leaves out its transparent part, so what's under
+            // the pointer is the popup (or a list it opened) only on real content
+            DWORD popup = 0, hit = 0;
+            GetWindowThreadProcessId(g_fly, &popup);
+            GetWindowThreadProcessId(WindowFromPoint(((MSLLHOOKSTRUCT *)lp)->pt), &hit);
+            g_flyOutside = hit != popup;
+            g_flyOutsideUp = 0;
+        } else if (g_flyOutside && (wp == WM_LBUTTONUP || wp == WM_RBUTTONUP || wp == WM_MBUTTONUP)) {
+            g_flyOutsideUp = GetTickCount64();
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+// Esc closes it, sent only once it really has the keyboard: a stray Esc must
+// never land in the app you were using
+static void FlyoutEscape(HWND h) {
+    if (GetForegroundWindow() != h) SetForegroundWindow(h);
+    if (GetForegroundWindow() == h) SendKeys({VK_ESCAPE});
+}
+
 static void FlyoutStop() {
+    if (g_flyMouse) { UnhookWindowsHookEx(g_flyMouse); g_flyMouse = nullptr; }
+    g_flyOutside = false;
+    g_flyOutsideUp = 0;
     if (g_flyTimer) { KillTimer(nullptr, g_flyTimer); g_flyTimer = 0; }
     g_fly = nullptr;
     g_flyWhich = -1;
@@ -395,6 +429,21 @@ static void CALLBACK FlyoutTick(HWND, UINT, UINT_PTR, DWORD) {
     g_flyLastShown = now;
     g_flyLastPage = g_flyWhich;
     FlyoutPlace(g_fly);
+    if (!g_flyMouse) g_flyMouse = SetWindowsHookExW(WH_MOUSE_LL, FlyoutMouseHook, g_inst, 0);
+    if (g_flyOutside && g_flyOutsideUp) {
+        // a moment's grace: the click may be on the volume or Wi-Fi icon, which
+        // handles the popup itself (OpenWindowsFlyout clears g_flyOutside). If the
+        // popup did lose the focus, Windows is closing it; step in only if it's stuck.
+        HWND fg = GetForegroundWindow();
+        if (now - g_flyOutsideUp > (fg == g_fly ? 100u : 600u)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(fg, &pid);
+            g_flyOutside = false;
+            g_flyOutsideUp = 0;
+            // don't take the focus from our own Spotlight or Control Center
+            if (pid != GetCurrentProcessId()) FlyoutEscape(g_fly);
+        }
+    }
 }
 
 // start keeping the Quick Settings popup under the panel while it's open
@@ -432,6 +481,8 @@ void FlyoutHooksStop() {
 
 // which: 0 sound output (Win+Ctrl+V), 1 Wi-Fi list
 void OpenWindowsFlyout(int which) {
+    g_flyOutside = false;   // this click is handled here, not as a click outside
+    g_flyOutsideUp = 0;
     // Clicking the same icon again closes it, like the tray icons. The panel never
     // takes focus, so the click doesn't count as "clicking away" and Windows left
     // the popup open, then re-opened the same page. It may also have closed itself
@@ -442,12 +493,7 @@ void OpenWindowsFlyout(int which) {
     bool showing = FlyoutShowing(cur);
     bool samePage = g_flyLastPage == which;
     if (samePage && (showing || now - g_flyLastShown < 350)) {
-        if (showing) {
-            // Esc closes it, sent only once it really has the keyboard: a stray
-            // Esc must never land in the app you were using
-            SetForegroundWindow(cur);
-            if (GetForegroundWindow() == cur) SendKeys({VK_ESCAPE});
-        }
+        if (showing) FlyoutEscape(cur);
         g_flyLastShown = 0;
         g_flyLastPage = -1;
         FlyoutStop();

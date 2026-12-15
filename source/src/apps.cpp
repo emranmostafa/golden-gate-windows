@@ -59,7 +59,12 @@ static HWND CoreWindowOf(HWND frame) {
 }
 // A full-screen window covers its whole monitor: a browser playing video full
 // screen or in F11, a media player, a game. A maximized window with a title bar
-// is not one (without a reserved panel strip it can also reach the screen edges).
+// is not one while no panel strip is reserved, as it then reaches the screen edges
+// too; with the strip reserved it stops below it, so a window covering the strip is
+// full screen whatever its style says.
+// Chromium (Chrome, Edge, every Electron app) makes its full-screen window 1 px
+// shorter whenever another window on that monitor takes the focus, so the right and
+// bottom edges may fall 1 px short.
 // Our own windows (Launchpad, Mission Control) don't count.
 bool IsFullscreenWindow(HWND h) {
     if (!h || !IsWindowVisible(h) || IsIconic(h)) return false;
@@ -71,14 +76,14 @@ bool IsFullscreenWindow(HWND h) {
     if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd") ||
         !wcscmp(cls, L"Shell_SecondaryTrayWnd"))
         return false;
-    LONG st = GetWindowLongW(h, GWL_STYLE);
-    if (IsZoomed(h) && (st & WS_CAPTION) == WS_CAPTION) return false;
     RECT wr;
     GetWindowRect(h, &wr);
     MONITORINFO mi = {sizeof(mi)};
     if (!GetMonitorInfo(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    LONG st = GetWindowLongW(h, GWL_STYLE);
+    if (IsZoomed(h) && (st & WS_CAPTION) == WS_CAPTION && mi.rcWork.top <= mi.rcMonitor.top) return false;
     return wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top &&
-           wr.right >= mi.rcMonitor.right && wr.bottom >= mi.rcMonitor.bottom;
+           wr.right >= mi.rcMonitor.right - 1 && wr.bottom >= mi.rcMonitor.bottom - 1;
 }
 
 // Is the window on top of this monitor full screen? The focused window answers

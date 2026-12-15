@@ -574,7 +574,8 @@ void CALLBACK MenuBarTimer(HWND, UINT, UINT_PTR, DWORD) {
 void MenuBarFullscreenSync() {
     for (auto *b : g_bars) {
         bool fs = MonitorHasFullscreen(b->mon);
-        if (fs == b->fsHidden) continue;
+        // compare with the real visibility too, as the Dock does
+        if (fs == b->fsHidden && (!fs || !IsWindowVisible(b->hwnd))) continue;
         b->fsHidden = fs;
         if (fs) ShowWindow(b->hwnd, SW_HIDE);
         else SetWindowPos(b->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
