@@ -8,7 +8,7 @@ mkdir -p "$OUT"
 FLAGS="-std=c++17 -municode -DUNICODE -D_UNICODE -I src -O2 \
   -Wall -Wno-unknown-pragmas -Wno-unused-parameter -Wno-unused-variable \
   -Wno-unused-but-set-variable -Wno-sign-compare -ffunction-sections -fdata-sections"
-SRC="util gfx theme apps menu menubar dock taskbar fan controlcenter calendar overlays launchpad extras settings main"
+SRC="util gfx theme apps menu menubar dock taskbar fan controlcenter calendar notifications overlays launchpad extras settings main"
 OBJ=""
 for s in $SRC; do
   $CXX $FLAGS -c src/$s.cpp -o "$OUT/$s.o"

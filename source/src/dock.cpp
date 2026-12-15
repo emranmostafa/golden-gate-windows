@@ -573,6 +573,7 @@ void Dock::OnMouse(UINT msg, float x, float y, WPARAM) {
     float left = (W() - contentW) / 2;
     if (left < 0) left = 0;
     float cx = x - left;               // content-space coordinate
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) { CalendarHide(); ControlCenterHide(); }   // like any click outside
 
     if (msg == WM_LBUTTONDOWN) {
         int h = HitItem(cx);

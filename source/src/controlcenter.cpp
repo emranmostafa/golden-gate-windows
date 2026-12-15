@@ -311,6 +311,8 @@ void CCenter::OnMouse(UINT msg, float x, float y, WPARAM) {
     }
 }
 
+void ControlCenterHide() { if (g_cc && g_cc->Visible()) g_cc->Show(false); }
+
 void ControlCenterToggle(RECT anchor) {
     if (g_cc && g_cc->Visible()) { g_cc->Show(false); return; }
     if (!g_cc) g_cc = new CCenter();

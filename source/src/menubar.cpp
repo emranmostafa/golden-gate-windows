@@ -388,6 +388,12 @@ void Bar::OnMouse(UINT msg, float x, float y, WPARAM wp) {
     if (msg == WM_MOUSEWHEEL) { if (statusId == 104) VolumeNudge(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1); return; }
     int newHot = z >= 0 ? z : (statusId >= 0 ? statusId : (onClock ? 200 : -1));
     if (newHot != hot) { hot = newHot; Invalidate(); }
+    // the panel never takes the focus, so a click on it doesn't close these by itself
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
+        bool opensCenter = statusId >= 100 && statusId != 101 && statusId != 102 && (statusId < 104 || statusId > 106);
+        if (!onClock) CalendarHide();
+        if (!opensCenter) ControlCenterHide();
+    }
     // press on the app name or an empty part of the panel: start a window drag
     bool emptyOrName = (z == 1 || z < 0) && statusId < 0 && !onClock;
     if (msg == WM_LBUTTONDOWN && emptyOrName && target && IsWindow(target)) {
@@ -402,7 +408,7 @@ void Bar::OnMouse(UINT msg, float x, float y, WPARAM wp) {
         else if (z == 1) { /* app name with no window: nothing to do */ }
         else if (z >= 2 && z - 2 < (int)menus.size()) OpenAppMenu(z - 2, left[z].x0);
         else if (statusId >= 100) OpenStatusMenu(statusId, right_x0_for(statusId));
-        else if (onClock) { RECT a = anchorAt((clockZoneX0 + clockZoneX1) / 2); extern void CalendarToggle(RECT); CalendarToggle(a); }
+        else if (onClock) CalendarToggle(anchorAt((clockZoneX0 + clockZoneX1) / 2));
     }
 }
 

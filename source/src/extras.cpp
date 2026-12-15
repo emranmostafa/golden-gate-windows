@@ -452,17 +452,68 @@ void FlyoutWatch() {
     if (!g_flyTimer) g_flyTimer = SetTimer(nullptr, 0, 15, FlyoutTick);
 }
 
+static void ToastShown(HWND h);
+
 // the popup is being shown/uncloaked: place it right now, before it's seen
 static void CALLBACK FlyoutShownEvent(HWINEVENTHOOK, DWORD, HWND h, LONG idObject, LONG, DWORD, DWORD) {
     if (!h || idObject != OBJID_WINDOW) return;
     wchar_t cls[32] = {};
     GetClassNameW(h, cls, 32);
+    if (!wcscmp(cls, L"Windows.UI.Core.CoreWindow")) { ToastShown(h); return; }
     if (wcscmp(cls, L"ControlCenterWindow")) return;
     if (!FlyoutPlace(h)) {
         int top = g_flyWhich >= 0 && g_flyBoxTop[g_flyWhich] >= 0 ? g_flyBoxTop[g_flyWhich] : g_flyBoxTopAny;
         if (top >= 0) FlyoutMoveTo(h, FlyoutWindowY(h, top));
     }
     FlyoutWatch();
+}
+
+// ---- notification banners, top right like macOS
+// Windows slides its banners in at the bottom right, in a window of
+// ShellExperienceHost. As with the popups above, that window is only moved: the
+// banner keeps working (buttons, replies, dismissing). Windows puts it back at the
+// bottom when another banner joins or it changes height, so its moves are watched
+// too, in that one process only.
+static HWINEVENTHOOK g_toastMoveHook = nullptr;
+static DWORD g_toastPid = 0;
+
+static void ToastPlace(HWND h) {
+    if (!g_set.menubar || !FlyoutShowing(h)) return;
+    RECT wr;
+    GetWindowRect(h, &wr);
+    HMONITOR mon = MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {sizeof(mi)};
+    GetMonitorInfo(mon, &mi);
+    float sc = DpiScaleForMonitor(mon);
+    int w = wr.right - wr.left, ht = wr.bottom - wr.top;
+    // the banner window has a banner's width and sits in the bottom right corner
+    // (its title is translated, so that can't identify it)
+    if (w < 250 * sc || w > 600 * sc || ht < 40 * sc) return;
+    if (wr.right < mi.rcWork.right - 24 * sc || wr.bottom < mi.rcWork.bottom - 24 * sc) return;
+    // the card itself starts about 30 px into the window
+    int y = mi.rcMonitor.top + (int)((g_set.panelHeight + 8 - 26) * sc);
+    if (y + ht >= mi.rcWork.bottom - 24 * sc) return;   // a full column of banners: leave it
+    SetWindowPos(h, nullptr, wr.left, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void CALLBACK ToastMoved(HWINEVENTHOOK, DWORD, HWND h, LONG idObject, LONG, DWORD, DWORD) {
+    wchar_t cls[32] = {};
+    if (!h || idObject != OBJID_WINDOW || !GetClassNameW(h, cls, 32)) return;
+    if (!wcscmp(cls, L"Windows.UI.Core.CoreWindow")) ToastPlace(h);
+}
+
+// a CoreWindow appeared: if it's the banners', place it and follow its moves
+static void ToastShown(HWND h) {
+    if (WindowExe(h) != L"shellexperiencehost.exe") return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != g_toastPid || !g_toastMoveHook) {   // first time, or that process was restarted
+        if (g_toastMoveHook) UnhookWinEvent(g_toastMoveHook);
+        g_toastPid = pid;
+        g_toastMoveHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, ToastMoved,
+                                          pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    }
+    ToastPlace(h);
 }
 
 void FlyoutHooksStart() {
@@ -476,6 +527,7 @@ void FlyoutHooksStart() {
 void FlyoutHooksStop() {
     if (g_flyShowHook) { UnhookWinEvent(g_flyShowHook); g_flyShowHook = nullptr; }
     if (g_flyUncloakHook) { UnhookWinEvent(g_flyUncloakHook); g_flyUncloakHook = nullptr; }
+    if (g_toastMoveHook) { UnhookWinEvent(g_toastMoveHook); g_toastMoveHook = nullptr; }
     FlyoutStop();
 }
 

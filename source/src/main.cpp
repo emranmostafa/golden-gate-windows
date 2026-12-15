@@ -316,6 +316,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
         while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
         return 0;
     }
+    // diagnostic: Notification Center with sample notifications for a few seconds
+    if (cmd && wcsstr(cmd, L"--test-center")) {
+        extern void CalendarDemo(bool expanded);
+        if (!GfxInit()) return 1;
+        UpdatePalette();
+        AllApps(true);
+        CalendarDemo(wcsstr(cmd, L"--test-center=open") != nullptr);
+        SetTimer(nullptr, 0, 6000, [](HWND, UINT, UINT_PTR, DWORD) { PostQuitMessage(0); });
+        MSG m;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+        return 0;
+    }
     // diagnostic: every Start-menu app's Dock icon on one contact sheet (no UI)
     if (cmd && wcsstr(cmd, L"--test-icons=")) {
         extern int RunIconTest(const std::wstring &outPng);

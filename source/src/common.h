@@ -228,7 +228,8 @@ void MenuBarStart();   void MenuBarStop();   void MenuBarRefresh();   void MenuB
 void DockStart();      void DockStop();      void DockRefresh();      void DockReassert();      void DockPeriodicRefresh();
 void MenuBarFullscreenSync();   void DockFullscreenSync();   // step aside for a full-screen app
 void TaskbarKeepHidden();
-void ControlCenterToggle(RECT anchor);
+void ControlCenterToggle(RECT anchor);   void ControlCenterHide();
+void CalendarToggle(RECT anchor);        void CalendarHide();   // Notification Center, from the clock
 void VolumeNudge(int steps);              // +/- 2% per step
 void OpenWindowsFlyout(int which);       // 0 sound output, 1 Wi-Fi: Windows' own popup, under the panel
 void FlyoutWatch();                       // keep Windows' Quick Settings popup under the panel while it's open
@@ -269,11 +270,23 @@ void ShowWindowPreviews(const std::vector<HWND> &windows, std::vector<MenuItem> 
                         int anchorX, int anchorBottom);
 bool WindowPreviewsOpen();
 
+// Windows' notifications, read in the background (notifications.cpp)
+struct NoteInfo { UINT32 id; std::wstring aumid, app, title, body; ULONGLONG time; };   // time: FILETIME, UTC
+struct NoteList {
+    enum { Unspecified, Allowed, Denied };
+    int access = Unspecified;
+    bool ok = false;                // the list was read
+    std::vector<NoteInfo> items;    // newest first
+};
+bool NotesFetch(HWND to);           // answers with WM_GG_NOTES
+void NotesRemove(const std::vector<UINT32> &ids);
+
 // messages and hotkeys
 #define WM_GG_TRAY        (WM_APP + 1)
 #define WM_GG_THEME       (WM_APP + 2)
 #define WM_GG_REFRESH     (WM_APP + 3)
 #define WM_GG_APPS        (WM_APP + 4)   // lParam: new app list from a background refresh
+#define WM_GG_NOTES       (WM_APP + 5)   // lParam: NoteList *, owned by the receiver
 enum { HK_MISSION = 1, HK_SWITCH, HK_SPOTLIGHT, HK_LAUNCHPAD };
 extern HWND g_main;                  // hidden message window
 extern UINT g_msgTaskbarCreated;
