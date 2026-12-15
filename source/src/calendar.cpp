@@ -1,14 +1,16 @@
-// Clicking the clock opens this: Notification Center, like macOS. A column slides in
-// from the right edge of that monitor with no panel behind it: separate glass cards
-// float over the desktop. Windows' own notifications come first (newest on top,
-// stacked per app), then the widgets: today's date, an analog clock and the month.
+// Clicking the clock opens this: Notification Center, like macOS. A frosted glass
+// panel slides in from the right edge of that monitor, with the cards on it: Windows'
+// own notifications first (newest on top, stacked per app), then the widgets: today's
+// date, an analog clock and the month.
 //
-// It's a layered window, so corners are smooth at any radius and the gaps between the
-// cards are really empty. Such a window can't have the DWM blur, so the glass is a
-// blurred picture of what's behind, taken just before the column opens.
+// It's a layered window, so corners are smooth at any radius and it can have a real
+// shadow. Such a window can't have the DWM blur, so the glass is a blurred picture of
+// what's behind, taken just before the panel opens.
 #include "common.h"
 
-static const float COL = 344, EDGE = 12, SPILL = 22;   // column, gap to the screen edge, room for shadow and x
+static const float COL = 344, PAD = 14;                // the column of cards, and the glass around it
+static const float GAP_R = 8, SHADOW = 24;             // glass to the screen edge; room for its shadow
+static const float SPILL = SHADOW + PAD, EDGE = PAD + GAP_R, TOP = 8;
 static const float CGAP = 12;                          // between cards
 static const unsigned RED_L = 0xFF3B30, RED_D = 0xFF453A, ORANGE = 0xFF9500;   // calendar red, second hand
 
@@ -30,7 +32,7 @@ struct NotifCenter : Surface {
     bool loaded = false, fetching = false, demo = false;
     std::vector<Hit> hits;
     int hotGroup = -1, hotNote = -1; // card under the pointer (shows its x)
-    float scroll = 0, contentH = 0;
+    float scroll = 0, contentH = 0;  // contentH: all the cards, as last laid out
     // slide
     bool opening = false, closing = false, waiting = false;
     ULONGLONG t0 = 0;
@@ -58,7 +60,11 @@ struct NotifCenter : Surface {
     void OnKey(UINT vk) override { if (vk == VK_ESCAPE) Close(); }
     LRESULT OnMessage(UINT msg, WPARAM wp, LPARAM lp, bool &handled) override;
 
-    void Card(D2D1_RECT_F r, float rad, float strength = 1);
+    float PanelH() { return H() - TOP - GAP_R; }   // full height, whatever is on it
+    float MaxScroll() { return std::max(0.f, contentH + PAD * 2 - PanelH()); }
+    D2D1_RECT_F PanelRect(float x) { return D2D1::RectF(x - PAD, TOP, x + COL + PAD, TOP + PanelH()); }
+    void Panel(D2D1_RECT_F r);
+    void Card(D2D1_RECT_F r, float rad);
     float NoteHeight(const NoteInfo &n);
     void NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act act);
     void Pill(D2D1_RECT_F r, const std::wstring &text, Act act, int g, bool icon = false);
@@ -67,7 +73,6 @@ struct NotifCenter : Surface {
     void DrawClock(D2D1_RECT_F r, const SYSTEMTIME &now);
     float DrawMonth(float x, float y, const SYSTEMTIME &now);
     void Para(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float size);
-    D2D1_COLOR_F OnBackdrop(float y, float a);
     void Hand(float cx, float cy, float deg, float from, float to, float w, D2D1_COLOR_F c);
     D2D1_COLOR_F Red() { return Rgb(g_pal.dark ? RED_D : RED_L); }
 };
@@ -179,7 +184,7 @@ void NotifCenter::Capture(RECT r) {
             }
         }
     };
-    int R = std::max(2, (int)(4 * scale));
+    int R = std::max(2, (int)(3 * scale));
     for (int i = 0; i < 3; i++) {
         pass(back.data(), tmp.data(), backW, backH, 1, backW, R);
         pass(tmp.data(), back.data(), backH, backW, backW, 1, R);
@@ -187,38 +192,53 @@ void NotifCenter::Capture(RECT r) {
     for (auto &p : back) {
         float c[3] = {(float)(p & 255), (float)((p >> 8) & 255), (float)((p >> 16) & 255)};
         float l = c[0] * 0.114f + c[1] * 0.587f + c[2] * 0.299f;
+        // The glass itself is nearly clear, so what would hide the text is toned down
+        // here instead: the brightest parts under dark glass, the darkest under light
+        // glass, all three channels alike so colours keep their hue.
+        float depth = std::max(1.f, g_pal.dark ? l : 255 - l);
+        float k = (depth < 90 ? depth * 0.9f : 81 + (depth - 90) * 0.22f) / depth;
         DWORD o = 0xFF000000u;
-        for (int i = 0; i < 3; i++) o |= (DWORD)std::max(0.f, std::min(255.f, l + (c[i] - l) * 1.35f)) << (8 * i);
+        for (int i = 0; i < 3; i++) {
+            float v = std::max(0.f, std::min(255.f, l + (c[i] - l) * 1.35f));
+            v = g_pal.dark ? v * k : 255 - (255 - v) * k;
+            o |= (DWORD)v << (8 * i);
+        }
         p = o;
     }
 }
 
-// text that sits straight on the desktop: black or white, whichever reads there
-D2D1_COLOR_F NotifCenter::OnBackdrop(float y, float a) {
-    if (back.empty()) return Rgb(0xFFFFFF, a);
-    int row = std::max(0, std::min(backH - 1, (int)(y * scale / DS)));
-    float sum = 0;
-    for (int i = 0; i < backW; i++) {
-        DWORD p = back[(size_t)row * backW + i];
-        sum += (p & 255) * 0.114f + ((p >> 8) & 255) * 0.587f + ((p >> 16) & 255) * 0.299f;
-    }
-    return sum / backW > 150 ? Rgb(0x1D1D1F, a) : Rgb(0xFFFFFF, a);
-}
-
 // -------------------------------------------------------------- drawing ---
-void NotifCenter::Card(D2D1_RECT_F r, float rad, float strength) {
-    for (int i = 5; i >= 1; i--) {   // soft shadow
-        float e = i * 1.8f;
-        Fill(D2D1::RectF(r.left - e, r.top - e + 3, r.right + e, r.bottom + e + 3), Rgb(0x000000, 0.022f * strength), rad + e);
+// the sheet of glass behind everything: mostly the blurred app behind it, with only a
+// faint tint. A bright rim, a thin dark outline and a shadow set it off from any app.
+void NotifCenter::Panel(D2D1_RECT_F r) {
+    const float rad = 26;
+    for (int i = 10; i >= 1; i--) {
+        float e = i * 2.0f;
+        Fill(D2D1::RectF(r.left - e, r.top - e + 4, r.right + e, r.bottom + e + 4), Rgb(0x000000, 0.0055f * (11 - i)), rad + e);
     }
     if (glass) rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), glass);
-    // the tint follows the panel's Glass setting. Light glass needs more of it, or it
-    // turns a muddy grey over a dark window
-    float a = g_pal.dark ? 0.38f + g_set.panelGlass / 100.f * 0.45f : 0.62f + g_set.panelGlass / 100.f * 0.33f;
-    Fill(r, g_pal.dark ? Rgb(0x1C1C1F, a) : Rgb(0xFAFAFC, a), rad);
-    // light catching the rim
+    // the panel's Glass setting makes it clearer or less so
+    float a = 0.06f + g_set.panelGlass / 100.f * 0.26f;
+    Fill(r, g_pal.dark ? Rgb(0x4A4A54, a) : Rgb(0xF4F4F8, a), rad);
+    // light falling on the glass from above
+    ID2D1GradientStopCollection *stops = nullptr;
+    ID2D1LinearGradientBrush *sheen = nullptr;
+    D2D1_GRADIENT_STOP gs[2] = {{0, Rgb(0xFFFFFF, g_pal.dark ? 0.10f : 0.35f)}, {1, Rgb(0xFFFFFF, 0)}};
+    if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &stops)) &&
+        SUCCEEDED(rt->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, r.top), D2D1::Point2F(0, r.top + 160)), stops, &sheen)))
+        rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), sheen);
+    SafeRelease(sheen);
+    SafeRelease(stops);
+    Stroke(D2D1::RectF(r.left - 0.5f, r.top - 0.5f, r.right + 0.5f, r.bottom + 0.5f), Rgb(0x000000, g_pal.dark ? 0.45f : 0.16f), rad + 0.5f, 1);
+    Stroke(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), Rgb(0xFFFFFF, g_pal.dark ? 0.26f : 0.85f), rad - 0.5f, 1);
+}
+
+// a card on the glass: a second pane, a little less clear so its text reads
+void NotifCenter::Card(D2D1_RECT_F r, float rad) {
+    Fill(r, g_pal.dark ? Rgb(0x3C3C44, 0.42f) : Rgb(0xFFFFFF, 0.50f), rad);
     Stroke(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f),
-           Rgb(0xFFFFFF, g_pal.dark ? 0.16f : 0.65f), rad - 0.5f, 1);
+           Rgb(0xFFFFFF, g_pal.dark ? 0.10f : 0.70f), rad - 0.5f, 1);
 }
 
 // wrapped text from the top of the box, with an ellipsis when it doesn't fit
@@ -278,7 +298,7 @@ void NotifCenter::NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act a
 }
 
 void NotifCenter::Pill(D2D1_RECT_F r, const std::wstring &text, Act act, int g, bool icon) {
-    Card(r, (r.bottom - r.top) / 2, 0.6f);
+    Card(r, (r.bottom - r.top) / 2);
     Text(text, r, g_pal.text, icon ? 10.f : 12.f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, icon);
     hits.push_back({r, act, g, -1});
 }
@@ -295,17 +315,17 @@ float NotifCenter::DrawNotes(float x, float y) {
             hits.push_back({c, A_ACCESS, -1, -1});
             return y + 60 + CGAP;
         }
-        Text(L"No Notifications", D2D1::RectF(x, y, r, y + 34), OnBackdrop(y + 17, 0.75f), 13,
+        Text(L"No Notifications", D2D1::RectF(x, y, r, y + 34), g_pal.textDim, 13,
              DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
         return y + 34 + CGAP;
     }
-    Text(L"Notification Center", D2D1::RectF(x + 4, y, r - 40, y + 26), OnBackdrop(y + 13, 1), 15, DWRITE_FONT_WEIGHT_BOLD);
+    Text(L"Notification Center", D2D1::RectF(x + 4, y, r - 40, y + 26), g_pal.text, 15, DWRITE_FONT_WEIGHT_BOLD);
     Pill(D2D1::RectF(r - 26, y, r, y + 26), L"\xE711", A_CLEARALL, -1, true);
     y += 26 + 10;
     for (int g = 0; g < (int)groups.size(); g++) {
         auto &n = groups[g].notes;
         if (n.size() > 1 && expanded.count(groups[g].key)) {
-            Text(n[0].app, D2D1::RectF(x + 4, y, r - 128, y + 26), OnBackdrop(y + 13, 1), 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            Text(n[0].app, D2D1::RectF(x + 4, y, r - 128, y + 26), g_pal.text, 13.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             Pill(D2D1::RectF(r - 26 - 8 - 84, y, r - 26 - 8, y + 26), L"Show less", A_COLLAPSE, g);
             Pill(D2D1::RectF(r - 26, y, r, y + 26), L"\xE711", A_CLEAR, g, true);
             y += 26 + 8;
@@ -323,7 +343,7 @@ float NotifCenter::DrawNotes(float x, float y) {
             // only the strip below the card above it: it would show through the glass
             float in = 10.f * k, off = 7.f * k;
             rt->PushAxisAlignedClip(D2D1::RectF(x - SPILL, y + h + off - 7, r + EDGE, y + h + 40), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            Card(D2D1::RectF(x + in, y + off + h - 40, r - in, y + off + h), 18, 0.5f);
+            Card(D2D1::RectF(x + in, y + off + h - 40, r - in, y + off + h), 18);
             rt->PopAxisAlignedClip();
         }
         // a stack opens out when clicked; a single one opens its app. note -1 = the whole stack
@@ -423,7 +443,6 @@ float NotifCenter::DrawMonth(float x, float y, const SYSTEMTIME &now) {
 }
 
 void NotifCenter::OnPaint() {
-    hits.clear();
     ID2D1Bitmap *bmp = nullptr;
     if (!back.empty() &&
         SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(backW, backH), back.data(), backW * 4,
@@ -436,17 +455,28 @@ void NotifCenter::OnPaint() {
     }
     SYSTEMTIME now;
     GetLocalTime(&now);
-    // the cards slide in; the picture inside them stays still, so it reads as glass
-    float x = SPILL + slide * (COL + EDGE + 30), y0 = 10 - scroll, y = y0;
-    y = DrawNotes(x, y);
-    float half = (COL - CGAP) / 2;
-    DrawDate(D2D1::RectF(x, y, x + half, y + half), now);
-    DrawClock(D2D1::RectF(x + half + CGAP, y, x + COL, y + half), now);
-    y += half + CGAP;
-    y = DrawMonth(x, y, now) + CGAP + 2;
-    Pill(D2D1::RectF(x + COL / 2 - 82, y, x + COL / 2 + 82, y + 28), L"Notification Settings", A_SETTINGS, -1);
-    y += 28 + 14;
-    contentH = y - y0 + 10;
+    // the panel slides in; the picture inside it stays still, so it reads as glass.
+    // A second pass only when the cards got shorter than the scroll position.
+    float x = SPILL + slide * (W() - SPILL + SHADOW);
+    for (int pass = 0; pass < 2; pass++) {
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+        hits.clear();
+        D2D1_RECT_F pr = PanelRect(x);
+        Panel(pr);
+        rt->PushAxisAlignedClip(D2D1::RectF(pr.left, pr.top + 2, pr.right, pr.bottom - 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        float y0 = TOP + PAD - scroll, y = DrawNotes(x, y0);
+        float half = (COL - CGAP) / 2;
+        DrawDate(D2D1::RectF(x, y, x + half, y + half), now);
+        DrawClock(D2D1::RectF(x + half + CGAP, y, x + COL, y + half), now);
+        y += half + CGAP;
+        y = DrawMonth(x, y, now) + CGAP;
+        Pill(D2D1::RectF(x + COL / 2 - 82, y, x + COL / 2 + 82, y + 28), L"Notification Settings", A_SETTINGS, -1);
+        y += 28;
+        rt->PopAxisAlignedClip();
+        contentH = y - y0;
+        if (scroll <= MaxScroll()) break;
+        scroll = MaxScroll();
+    }
     SafeRelease(glass);
 }
 
@@ -573,14 +603,15 @@ LRESULT NotifCenter::OnMessage(UINT msg, WPARAM wp, LPARAM lp, bool &handled) {
 
 void NotifCenter::OnMouse(UINT msg, float x, float y, WPARAM wp) {
     if (opening || closing) return;
-    float maxScroll = std::max(0.f, contentH - H());
     if (msg == WM_MOUSEWHEEL) {
-        float s = std::max(0.f, std::min(maxScroll, scroll - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * 70));
+        float s = std::max(0.f, std::min(MaxScroll(), scroll - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * 70));
         if (s != scroll) { scroll = s; hotGroup = hotNote = -1; Invalidate(); }
         return;
     }
+    D2D1_RECT_F pr = PanelRect(SPILL);
+    bool onPanel = x >= pr.left && x <= pr.right && y >= pr.top && y <= pr.bottom;
     const Hit *h = nullptr;
-    for (auto &k : hits)
+    if (onPanel) for (auto &k : hits)   // cards scrolled out of the panel don't count
         if (x >= k.r.left && x <= k.r.right && y >= k.r.top && y <= k.r.bottom) { h = &k; break; }
     if (msg == WM_MOUSEMOVE) {
         bool card = h && (h->act == A_OPEN || h->act == A_EXPAND || (h->act == A_CLEAR && h->group == hotGroup && h->note == hotNote));
@@ -589,8 +620,8 @@ void NotifCenter::OnMouse(UINT msg, float x, float y, WPARAM wp) {
         return;
     }
     if (msg != WM_LBUTTONUP) return;
-    if (!h) {   // on a widget: nothing; beside the column: close
-        if (x < SPILL || x > SPILL + COL) Close();
+    if (!h) {   // on the glass or a widget: nothing; beside it (its shadow): close
+        if (!onPanel) Close();
         return;
     }
     Hit k = *h;   // painting rebuilds the list
@@ -615,17 +646,17 @@ void NotifCenter::OnMouse(UINT msg, float x, float y, WPARAM wp) {
         return;
     }
     }
-    Invalidate();   // a layered window paints right away, which updates contentH
-    float s = std::min(scroll, std::max(0.f, contentH - H()));
-    if (s != scroll) { scroll = s; Invalidate(); }
+    Invalidate();
 }
 
-// from under the panel to the bottom of the work area, along the monitor's right edge
+// from under the panel to the bottom, along the monitor's right edge. With the Windows
+// taskbar hidden that's the very bottom (the Dock's reserved strip is in the middle).
 static RECT ColumnRect(HMONITOR mon, int top) {
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfo(mon, &mi);
     float sc = DpiScaleForMonitor(mon);
-    return {mi.rcMonitor.right - (int)((SPILL + COL + EDGE) * sc + 0.5f), top, mi.rcMonitor.right, mi.rcWork.bottom};
+    return {mi.rcMonitor.right - (int)((SPILL + COL + EDGE) * sc + 0.5f), top, mi.rcMonitor.right,
+            g_set.taskbar == 2 ? mi.rcMonitor.bottom : mi.rcWork.bottom};
 }
 
 void CalendarToggle(RECT anchor) {
