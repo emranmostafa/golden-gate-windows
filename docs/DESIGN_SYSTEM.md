@@ -51,6 +51,8 @@ are cached by (size, weight, align, icon); grayscale AA.
 - **Dock:** base icon 32–84 (default 52), magnified default 84; gap 6, padX 12,
   padY 10; running-dot under active apps; window height = maxIcon + 30 to allow
   magnified spill above the slab.
+- **Notification Center:** 344-wide column on full-height glass; corner radii 12
+  (panel), 8 (cards) and 6 (buttons).
 - **Control Center:** 326-wide grid of frosted cards; 16 px gutters, 10 px gaps.
 
 ## Motion

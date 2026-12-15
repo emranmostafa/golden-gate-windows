@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.5.2 — Less rounded Notification Center
+- The glass panel, cards and buttons in Notification Center have only lightly
+  rounded corners now.
+
 ## v2.5.1 — Glass behind Notification Center
 - **A full-height sheet of glass** now sits behind the notifications and the
   calendar, so they no longer blend into the app behind. It's see-through: the

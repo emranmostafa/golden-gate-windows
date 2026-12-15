@@ -7,7 +7,7 @@ Unicode true
 !include "FileFunc.nsh"
 
 !define APP "Golden Gate"
-!define VER "2.5.1"
+!define VER "2.5.2"
 !define EXE "GoldenGate.exe"
 
 Name "${APP}"
