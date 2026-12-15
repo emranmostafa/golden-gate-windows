@@ -12,6 +12,7 @@ static const float COL = 344, PAD = 14;                // the column of cards, a
 static const float GAP_R = 8, SHADOW = 24;             // glass to the screen edge; room for its shadow
 static const float SPILL = SHADOW + PAD, EDGE = PAD + GAP_R, TOP = 8;
 static const float CGAP = 12;                          // between cards
+static const float R_PANEL = 12, R_CARD = 8, R_BTN = 6;   // corners: only lightly rounded
 static const unsigned RED_L = 0xFF3B30, RED_D = 0xFF453A, ORANGE = 0xFF9500;   // calendar red, second hand
 
 static const wchar_t *MONTHS[] = {L"January", L"February", L"March", L"April", L"May", L"June",
@@ -211,7 +212,7 @@ void NotifCenter::Capture(RECT r) {
 // the sheet of glass behind everything: mostly the blurred app behind it, with only a
 // faint tint. A bright rim, a thin dark outline and a shadow set it off from any app.
 void NotifCenter::Panel(D2D1_RECT_F r) {
-    const float rad = 26;
+    const float rad = R_PANEL;
     for (int i = 10; i >= 1; i--) {
         float e = i * 2.0f;
         Fill(D2D1::RectF(r.left - e, r.top - e + 4, r.right + e, r.bottom + e + 4), Rgb(0x000000, 0.0055f * (11 - i)), rad + e);
@@ -267,16 +268,16 @@ float NotifCenter::NoteHeight(const NoteInfo &n) {
 }
 
 void NotifCenter::NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act act) {
-    Card(r, 20);
+    Card(r, R_CARD);
     bool hot = hotGroup == g && hotNote == i;
-    if (hot) Fill(r, Rgb(0xFFFFFF, g_pal.dark ? 0.05f : 0.25f), 20);
+    if (hot) Fill(r, Rgb(0xFFFFFF, g_pal.dark ? 0.05f : 0.25f), R_CARD);
     D2D1_RECT_F ic = D2D1::RectF(r.left + NP, r.top + NP, r.left + NP + NICON, r.top + NP + NICON);
     IWICBitmapSource *icon = n.aumid.empty() ? nullptr : AppIcon(n.aumid, 128, false);
     if (icon) {
         // NormalizeIcon leaves a margin around the artwork; let it use the full box
         Bitmap(NormalizeIcon(icon), D2D1::RectF(ic.left - 2, ic.top - 2, ic.right + 2, ic.bottom + 2));
     } else {
-        Fill(ic, Red(), 9);
+        Fill(ic, Red(), R_CARD);
         Text(L"\xEA8F", ic, Rgb(0xFFFFFF), 18, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);   // bell
     }
     float tx = ic.right + 10, right = r.right - NP, ty = n.body.empty() ? (r.top + r.bottom) / 2 - 9 : r.top + NP - 1;
@@ -298,7 +299,7 @@ void NotifCenter::NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act a
 }
 
 void NotifCenter::Pill(D2D1_RECT_F r, const std::wstring &text, Act act, int g, bool icon) {
-    Card(r, (r.bottom - r.top) / 2);
+    Card(r, R_BTN);
     Text(text, r, g_pal.text, icon ? 10.f : 12.f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, icon);
     hits.push_back({r, act, g, -1});
 }
@@ -309,7 +310,7 @@ float NotifCenter::DrawNotes(float x, float y) {
         if (!loaded) return y;
         if (access != NoteList::Allowed) {   // Windows is set to not let apps read them
             D2D1_RECT_F c = D2D1::RectF(x, y, r, y + 60);
-            Card(c, 20);
+            Card(c, R_CARD);
             Text(L"Show your notifications here", D2D1::RectF(x + 16, y + 11, r - 16, y + 30), g_pal.text, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             Text(L"Allow notification access in Windows Settings", D2D1::RectF(x + 16, y + 29, r - 16, y + 48), g_pal.textDim, 12);
             hits.push_back({c, A_ACCESS, -1, -1});
@@ -343,7 +344,7 @@ float NotifCenter::DrawNotes(float x, float y) {
             // only the strip below the card above it: it would show through the glass
             float in = 10.f * k, off = 7.f * k;
             rt->PushAxisAlignedClip(D2D1::RectF(x - SPILL, y + h + off - 7, r + EDGE, y + h + 40), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            Card(D2D1::RectF(x + in, y + off + h - 40, r - in, y + off + h), 18);
+            Card(D2D1::RectF(x + in, y + off + h - 40, r - in, y + off + h), R_CARD);
             rt->PopAxisAlignedClip();
         }
         // a stack opens out when clicked; a single one opens its app. note -1 = the whole stack
@@ -355,7 +356,7 @@ float NotifCenter::DrawNotes(float x, float y) {
 }
 
 void NotifCenter::DrawDate(D2D1_RECT_F r, const SYSTEMTIME &now) {
-    Card(r, 22);
+    Card(r, R_CARD);
     float x = r.left + 16;
     std::wstring day = DAYS[now.wDayOfWeek];
     CharUpperW(&day[0]);
@@ -375,7 +376,7 @@ void NotifCenter::Hand(float cx, float cy, float deg, float from, float to, floa
 }
 
 void NotifCenter::DrawClock(D2D1_RECT_F r, const SYSTEMTIME &now) {
-    Card(r, 22);
+    Card(r, R_CARD);
     float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, R = (r.right - r.left) / 2 - 13;
     D2D1_COLOR_F ink = g_pal.dark ? Rgb(0xF5F5F7) : Rgb(0x111113);
     Circle(cx, cy, R, g_pal.dark ? Rgb(0x0C0C0E, 0.85f) : Rgb(0xFFFFFF));
@@ -411,7 +412,7 @@ float NotifCenter::DrawMonth(float x, float y, const SYSTEMTIME &now) {
     const float cellH = 28, top = 66;
     float h = top + rows * cellH + 10;
     D2D1_RECT_F r = D2D1::RectF(x, y, x + COL, y + h);
-    Card(r, 22);
+    Card(r, R_CARD);
     bool cur = month == now.wMonth - 1 && year == now.wYear;
     std::wstring t = MONTHS[month];
     if (year != now.wYear) t += L" " + std::to_wstring(year);
