@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.5.1 — Glass behind Notification Center
+- **A full-height sheet of glass** now sits behind the notifications and the
+  calendar, so they no longer blend into the app behind. It's see-through: the
+  app behind shows blurred, with its own colours and only a faint tint, and a
+  bright rim and shadow mark its edge. Very bright (or, in light mode, very dark)
+  areas are toned down so the text stays readable.
+- Settings → Panel → Glass makes it clearer or less so, as it does the panel.
+
 ## v2.5.0 — Notification Center like macOS
 - **New Notification Center:** clicking the clock slides a column of separate
   glass cards in from the right edge of that monitor, with nothing behind them,

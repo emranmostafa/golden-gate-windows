@@ -37,7 +37,7 @@ marked *to verify*. Our Windows values live in `../DESIGN_SYSTEM.md`.
   has no equivalent trailing power elsewhere).
 
 ## Notification Center (*observed*)
-- A column at the right edge: notifications stacked per app, then widgets.
+- A glass column at the right edge: notifications stacked per app, then widgets.
 - **Our approximation:** matches, with Windows' notifications and date, clock and
   month widgets. Banners are Windows' own, moved to the top right.
 
