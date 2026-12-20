@@ -57,53 +57,73 @@ static HWND CoreWindowOf(HWND frame) {
     }, (LPARAM)&found);
     return found;
 }
-// A full-screen window covers its whole monitor: a browser playing video full
-// screen or in F11, a media player, a game. A maximized window with a title bar
-// is not one while no panel strip is reserved, as it then reaches the screen edges
-// too; with the strip reserved it stops below it, so a window covering the strip is
-// full screen whatever its style says.
+static bool IsCloaked(HWND h) {
+    DWORD cloaked = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(h, 14 /*DWMWA_CLOAKED*/, &cloaked, sizeof(cloaked))) && cloaked;
+}
+
+// A full-screen window covers the whole monitor: a browser playing video full
+// screen or in F11, a media player, a game (also one stretched over several
+// monitors).
+// A maximized window with a title bar isn't one. With the panel's strip reserved it
+// stops below it; without, its frame pokes out past the top edge of the screen.
 // Chromium (Chrome, Edge, every Electron app) makes its full-screen window 1 px
 // shorter whenever another window on that monitor takes the focus, so the right and
 // bottom edges may fall 1 px short.
-// Our own windows (Launchpad, Mission Control) don't count.
-bool IsFullscreenWindow(HWND h) {
-    if (!h || !IsWindowVisible(h) || IsIconic(h)) return false;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(h, &pid);
-    if (pid == GetCurrentProcessId()) return false;
-    wchar_t cls[64];
-    GetClassNameW(h, cls, 64);
-    if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd") ||
-        !wcscmp(cls, L"Shell_SecondaryTrayWnd"))
-        return false;
+static bool CoversMonitor(HWND h, const MONITORINFO &mi) {
     RECT wr;
-    GetWindowRect(h, &wr);
-    MONITORINFO mi = {sizeof(mi)};
-    if (!GetMonitorInfo(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    if (!GetWindowRect(h, &wr)) return false;
+    const RECT &m = mi.rcMonitor;
+    if (wr.left > m.left || wr.top > m.top || wr.right < m.right - 1 || wr.bottom < m.bottom - 1) return false;
     LONG st = GetWindowLongW(h, GWL_STYLE);
-    if (IsZoomed(h) && (st & WS_CAPTION) == WS_CAPTION && mi.rcWork.top <= mi.rcMonitor.top) return false;
-    return wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top &&
-           wr.right >= mi.rcMonitor.right - 1 && wr.bottom >= mi.rcMonitor.bottom - 1;
+    return !(IsZoomed(h) && (st & WS_CAPTION) == WS_CAPTION && mi.rcWork.top <= m.top && wr.top < m.top);
 }
 
-// Is the window on top of this monitor full screen? The focused window answers
-// it directly when it's on that monitor (the common case, no window scan);
-// otherwise walk the z-order to the top app window there. Small always-on-top
-// windows (picture-in-picture, sticky notes) float over a full-screen video, so
-// they're looked past.
-bool MonitorHasFullscreen(HMONITOR mon) {
-    HWND fg = GetForegroundWindow();
-    if (fg && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == mon) {
-        if (IsFullscreenWindow(fg)) return true;
-        if (IsAppWindow(fg) && !(GetWindowLongW(fg, GWL_EXSTYLE) & WS_EX_TOPMOST)) return false;
+// Graphics-card, chat and recording tools keep see-through windows the size of the
+// screen on top of everything, and Windows keeps invisible ones. They aren't
+// full-screen apps: counting them hid the panel and Dock for good on PCs that have
+// them.
+static bool IsOverlay(HWND h, HWND fg) {
+    LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+    if (ex & WS_EX_TRANSPARENT) return true;   // clicks go through it
+    if (ex & WS_EX_LAYERED) {
+        BYTE alpha = 255; DWORD how = 0; COLORREF key;
+        if (GetLayeredWindowAttributes(h, &key, &alpha, &how) && (how & LWA_ALPHA) && alpha < 8) return true;
     }
-    struct Scan { HMONITOR mon; bool fs; } s = {mon, false};
+    if (h == fg) return false;
+    if (ex & WS_EX_APPWINDOW) return false;
+    return (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) || ((ex & WS_EX_TOPMOST) && !GetWindowTextLengthW(h));
+}
+
+// Is a full-screen app showing on this monitor? Walk the z-order from the top to
+// the first real app window there. Small always-on-top windows (picture-in-picture,
+// sticky notes), overlays, and slivers (an app's 1 px helper window, the edge of a
+// window on the next monitor) float over a full-screen app, so they're looked past.
+// Our own windows (Launchpad, Mission Control) don't count.
+bool MonitorHasFullscreen(HMONITOR mon) {
+    struct Scan { HMONITOR mon; MONITORINFO mi; HWND fg; DWORD me; bool fs; } s = {mon, {sizeof(MONITORINFO)}, GetForegroundWindow(), GetCurrentProcessId(), false};
+    if (!GetMonitorInfo(mon, &s.mi)) return false;
     EnumWindows([](HWND h, LPARAM lp) -> BOOL {
         auto *s = (Scan *)lp;
-        if (IsIconic(h) || !IsWindowVisible(h)) return TRUE;
-        if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != s->mon) return TRUE;
-        if (IsFullscreenWindow(h)) { s->fs = true; return FALSE; }
+        if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+        RECT wr, on;
+        if (!GetWindowRect(h, &wr) || !IntersectRect(&on, &wr, &s->mi.rcMonitor)) return TRUE;
+        if (on.right - on.left < 100 || on.bottom - on.top < 60) return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == s->me || IsCloaked(h)) return TRUE;
+        wchar_t cls[64] = L"";
+        GetClassNameW(h, cls, 64);
+        if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"Shell_TrayWnd") ||
+            !wcscmp(cls, L"Shell_SecondaryTrayWnd"))
+            return TRUE;
+        if (CoversMonitor(h, s->mi)) {
+            if (IsOverlay(h, s->fg)) return TRUE;
+            s->fs = true;
+            return FALSE;
+        }
         if (!IsAppWindow(h) || (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST)) return TRUE;
+        if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != s->mon) return TRUE;
         return FALSE;   // a normal app window is on top: not full screen
     }, (LPARAM)&s);
     return s.fs;

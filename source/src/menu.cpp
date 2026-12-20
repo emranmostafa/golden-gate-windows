@@ -24,7 +24,7 @@ struct MenuWin : Surface {
             float tw = TextWidth(m.text, 13.5f, m.header ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL) +
                        (m.shortcut.empty() ? 0 : TextWidth(m.shortcut, 12, DWRITE_FONT_WEIGHT_NORMAL) + 28) +
                        (m.sub.empty() ? 0 : 20) + 24 + (m.checked ? 20 : 0);
-            maxw = std::max(maxw, tw + 28);
+            maxw = std::max(maxw, tw + 36);
         }
         w = std::min(maxw, 420.f);
         float y = pad;
@@ -78,26 +78,26 @@ struct MenuWin : Surface {
                 continue;
             }
             if (m.header) {
-                Text(m.text, D2D1::RectF(14, y, W() - 10, y + h), g_pal.textFaint, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                Text(m.text, D2D1::RectF(19, y, W() - 10, y + h), g_pal.textFaint, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 continue;
             }
             D2D1_COLOR_F fg = m.disabled ? g_pal.textFaint : g_pal.text;
             if ((int)i == hot && !m.disabled) {
-                Fill(D2D1::RectF(5, y + 1, W() - 5, y + h - 1), g_pal.accent, 7);
+                Pill(D2D1::RectF(6, y + 1, W() - 6, y + h - 1), g_pal.accent);
                 fg = g_pal.accentText;
             }
-            float tx = 14;
+            float tx = 19;
             if (m.checked) {
-                Text(L"✓", D2D1::RectF(14, y, 34, y + h), fg, 13);
-                tx = 36;
+                Text(L"✓", D2D1::RectF(19, y, 39, y + h), fg, 13);
+                tx = 40;
             }
             Text(m.text, D2D1::RectF(tx, y, W() - 40, y + h), fg, 13.5f);
             if (!m.shortcut.empty())
-                Text(m.shortcut, D2D1::RectF(0, y, W() - 16, y + h),
+                Text(m.shortcut, D2D1::RectF(0, y, W() - 20, y + h),
                      (int)i == hot ? WithAlpha(fg, 0.8f) : g_pal.textFaint, 12, DWRITE_FONT_WEIGHT_NORMAL,
                      DWRITE_TEXT_ALIGNMENT_TRAILING);
             if (!m.sub.empty())
-                Text(L"›", D2D1::RectF(0, y, W() - 14, y + h), fg, 15, DWRITE_FONT_WEIGHT_NORMAL,
+                Text(L"›", D2D1::RectF(0, y, W() - 20, y + h), fg, 15, DWRITE_FONT_WEIGHT_NORMAL,
                      DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
     }

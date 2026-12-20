@@ -104,7 +104,7 @@ void Fan::PaintFan() {
             auto &tl = tiles[i];
             // icon, leaning slightly more the higher it sits
             rt->SetTransform(D2D1::Matrix3x2F::Rotation(1.6f * i * e, D2D1::Point2F(x, y)));
-            if (isHot) Fill(D2D1::RectF(x - hs - 5, y - hs - 5, x + hs + 5, y + hs + 5), WithAlpha(white, 0.22f * e), 12);
+            if (isHot) Fill(D2D1::RectF(x - hs - 5, y - hs - 5, x + hs + 5, y + hs + 5), WithAlpha(white, 0.22f * e), 18);
             if (tl.icon) Bitmap(tl.icon, D2D1::RectF(x - hs, y - hs, x + hs, y + hs), e);
             else Text(L"", D2D1::RectF(x - hs, y - hs, x + hs, y + hs), WithAlpha(white, e), 34,
                       DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);
@@ -134,16 +134,18 @@ void Fan::PaintGrid() {
     float w = W(), h = H(), a = t;
     Fill(D2D1::RectF(0, 0, w, h), g_pal.dark ? Rgb(0x1C1C1E, 0.45f) : Rgb(0xF2F2F5, 0.45f), 0);
     Text(L"Downloads", D2D1::RectF(18, 8, w - 170, 36), WithAlpha(g_pal.text, a), 15, DWRITE_FONT_WEIGHT_BOLD);
-    openHit = D2D1::RectF(w - 170, 8, w - 16, 36);
-    Text(L"Open in Explorer ›", openHit, WithAlpha(hot == -2 ? g_pal.accent : g_pal.textDim, a), 12.5f,
-         DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    float ow = TextWidth(L"Open in Explorer ›", 12.5f, DWRITE_FONT_WEIGHT_MEDIUM);
+    openHit = D2D1::RectF(w - ow - 38, 8, w - 14, 36);
+    if (hot == -2) Pill(openHit, WithAlpha(g_pal.accent, g_pal.accent.a * a));
+    Text(L"Open in Explorer ›", openHit, WithAlpha(hot == -2 ? g_pal.accentText : g_pal.textDim, a), 12.5f,
+         DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
     Line(14, 42, w - 14, 42, g_pal.separator);
     float s = tileS * (0.85f + 0.15f * a);
     for (int i = 0; i < (int)tiles.size(); i++) {
         auto &tl = tiles[i];
         D2D1_RECT_F cell = D2D1::RectF(tl.pos.x - colW / 2 + 4, tl.pos.y - tileS / 2 - 6,
                                        tl.pos.x + colW / 2 - 4, tl.pos.y + tileS / 2 + 26);
-        if (i == hot) Fill(cell, g_pal.hover, 10);
+        if (i == hot) Fill(cell, g_pal.hover, 18);
         D2D1_RECT_F ir = D2D1::RectF(tl.pos.x - s / 2, tl.pos.y - s / 2, tl.pos.x + s / 2, tl.pos.y + s / 2);
         if (tl.icon) Bitmap(tl.icon, ir, a);
         else Text(L"", ir, WithAlpha(g_pal.textDim, a), 32, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);

@@ -12,7 +12,6 @@ static UINT_PTR g_tickTimer = 0;
 static HICON g_trayIcon = nullptr;
 
 void SwitcherAction(int what, bool shift);
-void SwitcherStep(bool start);
 void ClipboardOnChange();
 
 // The Windows key, while Spotlight is on (Ctrl+Space -> Launchpad is a hotkey):
@@ -25,29 +24,44 @@ void ClipboardOnChange();
 //    (0xFF, no meaning), which makes it a "shortcut" rather than a Start press
 //  - for Win+A the A is swallowed, so the release looks like a lone tap to
 //    Windows and opens Start the normal way
-// Our own injected keys (and every other program's) pass straight through.
-static HHOOK g_tapHook = nullptr;
+// Our own keys are tagged and pass straight through. Keys sent by other programs
+// count like any other: keyboard tools, remote desktops and apps with shortcuts of
+// their own may take the real key and send it again.
+//
+// The hook has a thread of its own that does nothing else: Windows lets a key
+// through when the hook answers too slowly and may drop the hook altogether, and
+// the main thread is busy at times (drawing, starting up). It's renewed every few
+// seconds, which also keeps it ahead of other programs' hooks.
+static HHOOK g_keyHook = nullptr;
+static HANDLE g_keyThread = nullptr;
+static DWORD g_keyThreadId = 0;
+static bool g_winDown = false;    // Win was pressed and its release is still to come
 static bool g_winCombo = false;   // another key went down while Win was held
 static bool g_winStart = false;   // Win+A: let the release open Start
-static LRESULT CALLBACK TapHook(int code, WPARAM wp, LPARAM lp) {
+static LRESULT CALLBACK KeyHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && ((KBDLLHOOKSTRUCT *)lp)->dwExtraInfo != GG_KEY_TAG && SwitcherKey((KBDLLHOOKSTRUCT *)lp, wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) return 1;
     if (code == HC_ACTION && g_set.spotlight) {
         KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
-        if (!(k->flags & LLKHF_INJECTED)) {
+        if (k->dwExtraInfo != GG_KEY_TAG) {
             bool down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN), up = (wp == WM_KEYUP || wp == WM_SYSKEYUP);
             bool isWin = (k->vkCode == VK_LWIN || k->vkCode == VK_RWIN);
             // async state isn't updated for this event yet: "held" means before it
             bool winHeld = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
             if (isWin && down) {
                 if (!(GetAsyncKeyState(k->vkCode) & 0x8000)) { g_winCombo = false; g_winStart = false; }   // not auto-repeat
+                g_winDown = true;
             } else if (isWin && up) {
                 bool otherWin = (GetAsyncKeyState(k->vkCode == VK_LWIN ? VK_RWIN : VK_LWIN) & 0x8000) != 0;
-                if (!g_winCombo && !g_winStart && !otherWin) {
+                bool first = g_winDown;   // the same release may come again, re-sent by a program
+                g_winDown = false;
+                if (first && !g_winCombo && !g_winStart && !otherWin) {
                     // a lone tap: replay the release after a dummy key so Start stays shut
                     INPUT in[3] = {};
                     in[0].type = in[1].type = in[2].type = INPUT_KEYBOARD;
                     in[0].ki.wVk = 0xFF;
                     in[1].ki.wVk = 0xFF; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
                     in[2].ki.wVk = (WORD)k->vkCode; in[2].ki.dwFlags = KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY;
+                    for (auto &i : in) i.ki.dwExtraInfo = GG_KEY_TAG;
                     SendInput(3, in, sizeof(INPUT));
                     PostMessageW(g_main, WM_APP + 70, 0, 0);   // Spotlight
                     return 1;
@@ -62,7 +76,42 @@ static LRESULT CALLBACK TapHook(int code, WPARAM wp, LPARAM lp) {
             }
         }
     }
-    return CallNextHookEx(g_tapHook, code, wp, lp);
+    return CallNextHookEx(g_keyHook, code, wp, lp);
+}
+
+static DWORD WINAPI KeyThread(LPVOID ready) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    g_keyHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyHook, g_inst, 0);
+    SetTimer(nullptr, 0, 5000, nullptr);   // also gives this thread its message queue
+    SetEvent((HANDLE)ready);
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.message != WM_TIMER) continue;
+        // there's no way to ask whether the hook is still in place, so renew it,
+        // but not in the middle of a shortcut
+        if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN) | GetAsyncKeyState(VK_MENU)) & 0x8000) continue;
+        HHOOK h = SetWindowsHookExW(WH_KEYBOARD_LL, KeyHook, g_inst, 0);
+        if (!h) continue;
+        if (g_keyHook) UnhookWindowsHookEx(g_keyHook);
+        g_keyHook = h;
+    }
+    if (g_keyHook) UnhookWindowsHookEx(g_keyHook);
+    g_keyHook = nullptr;
+    return 0;
+}
+static void KeysStart() {
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ready) return;
+    g_keyThread = CreateThread(nullptr, 0, KeyThread, ready, 0, &g_keyThreadId);
+    if (g_keyThread) WaitForSingleObject(ready, INFINITE);
+    CloseHandle(ready);
+}
+static void KeysStop() {
+    if (!g_keyThread) return;
+    PostThreadMessageW(g_keyThreadId, WM_QUIT, 0, 0);
+    WaitForSingleObject(g_keyThread, 2000);
+    CloseHandle(g_keyThread);
+    g_keyThread = nullptr;
 }
 
 static void AddTray() {
@@ -95,10 +144,79 @@ static void TrayMenu() {
     m.push_back(appearance);
     m.push_back(MenuItem::Sep());
     m.push_back({L"About Golden Gate", L"", []() { ShowAbout(); }});
+    m.push_back({L"Restart Golden Gate", L"", []() { RestartApp(); }});
     m.push_back({L"Quit Golden Gate", L"", []() { PostMessageW(g_main, WM_CLOSE, 0, 0); }});
     POINT p; GetCursorPos(&p);
     SetForegroundWindow(g_main);
     PopupMenu(m, p.x, p.y, g_main, 190);
+}
+
+// Start a fresh copy, which waits for this one to finish (--relaunched), then close
+// this one. The taskbar is left as it is, so it doesn't flash up in between.
+static bool g_restarting = false;
+static bool LaunchSuccessor() {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring cl = L"\"" + std::wstring(self) + L"\" --relaunched";
+    std::vector<wchar_t> buf(cl.begin(), cl.end());
+    buf.push_back(0);
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {};
+    if (!CreateProcessW(self, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+void RestartApp() {
+    if (g_restarting || !LaunchSuccessor()) return;
+    g_restarting = true;
+    PostMessageW(g_main, WM_CLOSE, 0, 0);
+}
+
+// ---- monitors ----
+// The panels and the Dock are built for the monitors there are at that moment.
+// When one is plugged in, unplugged, moved, rescaled or made the main one (or only
+// wakes up after sign-in), they have to be built again. Windows announces changes to
+// top-level windows only, and g_main is message-only, so a hidden top-level window
+// listens for it; the once-a-second check catches anything it misses.
+static std::wstring g_builtLayout;
+static std::wstring MonitorLayout() {
+    std::wstring s;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR mon, HDC, LPRECT, LPARAM lp) -> BOOL {
+        MONITORINFO mi = {sizeof(mi)};
+        if (!GetMonitorInfo(mon, &mi)) return TRUE;
+        wchar_t b[120];
+        swprintf(b, 120, L"%p %ld,%ld,%ld,%ld x%d %d;", (void *)mon, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right,
+                 mi.rcMonitor.bottom, (int)(DpiScaleForMonitor(mon) * 100 + 0.5f), (int)(mi.dwFlags & MONITORINFOF_PRIMARY));
+        *(std::wstring *)lp += b;
+        return TRUE;
+    }, (LPARAM)&s);
+    return s;
+}
+static const UINT_PTR TIMER_LAYOUT = 4;
+static bool g_layoutForce = false, g_layoutPending = false;
+static void LayoutChanged(bool force) {   // wait for things to settle: changes come in bursts
+    g_layoutForce = g_layoutForce || force;
+    g_layoutPending = true;
+    SetTimer(g_main, TIMER_LAYOUT, 600, nullptr);
+}
+static void RebuildLayout() {
+    std::wstring now = MonitorLayout();
+    if (now.empty()) return;   // no monitor right now (asleep, switching): the next check retries
+    if (now == g_builtLayout && !g_layoutForce) return;
+    g_layoutForce = false;
+    g_builtLayout = now;
+    ClosePopupMenus();
+    CalendarHide();
+    ControlCenterHide();
+    MenuBarStop(); if (g_set.menubar) MenuBarStart();
+    DockStop(); if (g_set.dock) DockStart();
+    TaskbarApply();
+}
+static LRESULT CALLBACK WatchProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (g_msgTaskbarCreated && m == g_msgTaskbarCreated) PostMessageW(g_main, m, 0, 0);
+    else if (m == WM_DISPLAYCHANGE) PostMessageW(g_main, WM_GG_LAYOUT, 0, 0);
+    return DefWindowProcW(h, m, wp, lp);
 }
 
 static void RegisterHotkeys() {
@@ -117,6 +235,7 @@ void CALLBACK TickTimer(HWND, UINT, UINT_PTR, DWORD) {
     MenuBarTrack();
     TaskbarKeepHidden();
     DockPeriodicRefresh();   // catch apps opened/closed without a foreground change
+    if (MonitorLayout() != g_builtLayout) PostMessageW(g_main, WM_GG_LAYOUT, 1, 0);
 }
 
 // ---- crash safety: log the faulting module+offset and relaunch, so a stray
@@ -156,18 +275,7 @@ static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep) {
         // drop the single-instance lock first, or the new copy sees "already
         // running" and quits; it also waits for the lock (--relaunched) to be safe
         if (g_mtx) { ReleaseMutex(g_mtx); CloseHandle(g_mtx); g_mtx = nullptr; }
-        wchar_t self[MAX_PATH];
-        GetModuleFileNameW(nullptr, self, MAX_PATH);
-        std::wstring cl = L"\"" + std::wstring(self) + L"\" --relaunched";
-        std::vector<wchar_t> buf(cl.begin(), cl.end());
-        buf.push_back(0);
-        STARTUPINFOW si = {sizeof(si)};
-        PROCESS_INFORMATION pi = {};
-        if (CreateProcessW(self, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            return EXCEPTION_EXECUTE_HANDLER;   // the new copy keeps the taskbar hidden
-        }
+        if (LaunchSuccessor()) return EXCEPTION_EXECUTE_HANDLER;   // the new copy keeps the taskbar hidden
     }
     // nothing will take over (it crashed at startup, or the relaunch failed): give
     // the Windows taskbar back so you're never left with no taskbar and no Dock
@@ -206,9 +314,8 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == g_msgTaskbarCreated) {
         // Explorer restarted: re-add our tray icon and re-assert the layout
         AddTray();
-        MenuBarStop(); if (g_set.menubar) MenuBarStart();
-        DockStop(); if (g_set.dock) DockStart();
         TaskbarApply();
+        LayoutChanged(true);   // it forgot the space reserved for the panels
         return 0;
     }
     switch (m) {
@@ -253,14 +360,17 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_CLIPBOARDUPDATE:
         ClipboardOnChange();
         return 0;
-    case WM_SETTINGCHANGE:
-        // display change / DPI / work area: rebuild bars and dock
-        PostMessageW(h, WM_GG_REFRESH, 0, 0);
+    case WM_GG_LAYOUT:   // wp 1: from the once-a-second check, so don't restart the wait
+        if (!wp || !g_layoutPending) LayoutChanged(false);
         return 0;
-    case WM_DISPLAYCHANGE:
-        MenuBarStop(); if (g_set.menubar) MenuBarStart();
-        DockStop(); if (g_set.dock) DockStart();
-        return 0;
+    case WM_TIMER:
+        if (wp == TIMER_LAYOUT) {
+            KillTimer(h, TIMER_LAYOUT);
+            g_layoutPending = false;
+            RebuildLayout();
+            return 0;
+        }
+        break;
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
@@ -367,20 +477,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     g_main = CreateWindowExW(0, L"GoldenGateMain", L"Golden Gate", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
 
     g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    wc.lpfnWndProc = WatchProc;
+    wc.lpszClassName = L"GoldenGateWatch";
+    RegisterClassExW(&wc);
+    HWND watch = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0,
+                                 nullptr, nullptr, inst, nullptr);   // never shown
 
     AllApps(true);
     ThemeApply(true);           // apply the look on first run
     AddTray();
 
+    g_builtLayout = MonitorLayout();
     if (g_set.menubar) MenuBarStart();
     if (g_set.dock) DockStart();
     TaskbarApply();
     AutostartSync();   // make sure the sign-in task exists (runs in the background)
     CaffeineSet(g_set.caffeine);
     ClipboardStart();
-    SwitcherStep(true);
     RegisterHotkeys();
-    g_tapHook = SetWindowsHookExW(WH_KEYBOARD_LL, TapHook, inst, 0);
+    KeysStart();
     g_tickTimer = SetTimer(g_main, 1, 1000, TickTimer);
     SetTimer(g_main, 2, 300, ReassertTimer);   // keep bar + Dock on top
     // a shake reverses direction several times in half a second; the 1s tick can't see it
@@ -410,18 +525,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     // shut down cleanly (leave the theme as the user set it; only stop our UI)
     KillTimer(g_main, 1);
     KillTimer(g_main, 2);
+    if (watch) DestroyWindow(watch);
     if (g_fgHook) UnhookWinEvent(g_fgHook);
     if (g_moveHook) UnhookWinEvent(g_moveHook);
     if (g_minHook) UnhookWinEvent(g_minHook);
     FlyoutHooksStop();
-    if (g_tapHook) UnhookWindowsHookEx(g_tapHook);
-    SwitcherStep(false);
+    KeysStop();
     UnregisterHotkeys();
     PointerGrowStop();   // never leave a shake-enlarged arrow behind
     ClipboardStop();
     MenuBarStop();
     DockStop();
-    TaskbarRestore();   // quitting must never leave you with no taskbar and no Dock
+    if (!g_restarting) TaskbarRestore();   // quitting must never leave you with no taskbar and no Dock
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
     CoUninitialize();
     if (g_mtx) { ReleaseMutex(g_mtx); CloseHandle(g_mtx); }

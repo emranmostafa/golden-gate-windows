@@ -17,7 +17,7 @@ done
 ( cd src && $WINDRES app.rc -O coff -o "$OUT/app.res" )
 LIBS="-ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lole32 -loleaut32 -lshell32 \
   -lshlwapi -luuid -lgdi32 -luser32 -ladvapi32 -lpropsys -lversion -lpowrprof \
-  -lcomctl32 -lwtsapi32 -lruntimeobject -lwbemuuid"
+  -lcomctl32 -lwtsapi32 -lruntimeobject -lwbemuuid -liphlpapi"
 $CXX $FLAGS -mwindows $OBJ "$OUT/app.res" -o "$OUT/GoldenGate.exe" \
   -Wl,--gc-sections -static -static-libgcc -static-libstdc++ $LIBS
 echo "built $OUT/GoldenGate.exe"

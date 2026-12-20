@@ -112,7 +112,7 @@ void MissionControl::OnPaint() {
     for (int i = 0; i < (int)tiles.size(); i++) {
         RECT d = tiles[i].target;
         D2D1_RECT_F r = D2D1::RectF(d.left / scale, d.top / scale, d.right / scale, d.bottom / scale);
-        if (i == hot) Stroke(D2D1::RectF(r.left - 4, r.top - 4, r.right + 4, r.bottom + 4), WithAlpha(g_pal.accent, t), 10, 3);
+        if (i == hot) Stroke(D2D1::RectF(r.left - 4, r.top - 4, r.right + 4, r.bottom + 4), WithAlpha(g_pal.accent, t), 12, 3);
     }
 }
 
@@ -179,8 +179,7 @@ struct Switcher : Surface {
     void Cancel();
 };
 static Switcher *g_sw = nullptr;
-static HHOOK g_kb = nullptr;
-static bool g_altDown = false;
+static bool g_altDown = false;   // Alt+Tab is under way (only the key thread uses it)
 
 void Switcher::Build() {
     tiles.clear();
@@ -219,7 +218,7 @@ void Switcher::OnPaint() {
         float s = icon * sc;
         float y = H() / 2 - s / 2 - 10;
         if (off == 0) {
-            Fill(D2D1::RectF(x - s / 2 - 10, y - 10, x + s / 2 + 10, y + s + 10), g_pal.hover, 16);
+            Fill(D2D1::RectF(x - s / 2 - 10, y - 10, x + s / 2 + 10, y + s + 10), g_pal.hover, 26);
         }
         if (tiles[i].icon) Bitmap(tiles[i].icon, D2D1::RectF(x - s / 2, y, x + s / 2, y + s), off == 0 ? 1.f : 0.55f);
     }
@@ -261,37 +260,29 @@ static void OpenSwitcher(bool shift) {
     g_sw->Invalidate();
 }
 
-static LRESULT CALLBACK KbHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION) {
-        KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
-        bool down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
-        bool up = (wp == WM_KEYUP || wp == WM_SYSKEYUP);
-        if (k->vkCode == VK_LMENU || k->vkCode == VK_RMENU) {
-            if (up && g_altDown) {
-                g_altDown = false;
-                if (g_sw) PostMessageW(g_main, WM_APP + 60, 1, 0);   // commit
-            }
+// Runs on the key thread (see main.cpp), so it only posts. The switcher may not be
+// up yet when Alt is let go (a quick tap): the commit is queued behind the step.
+bool SwitcherKey(const KBDLLHOOKSTRUCT *k, bool down) {
+    if (k->vkCode == VK_LMENU || k->vkCode == VK_RMENU || k->vkCode == VK_MENU) {
+        if (!down && g_altDown) {
+            g_altDown = false;
+            PostMessageW(g_main, WM_APP + 60, 1, 0);   // commit
         }
-        if (k->vkCode == VK_TAB && down && (GetAsyncKeyState(VK_MENU) & 0x8000)) {
-            g_altDown = true;
-            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            PostMessageW(g_main, WM_APP + 60, 0, shift ? 1 : 0);     // step
-            return 1;   // swallow so Windows' own switcher doesn't show
-        }
-        if (k->vkCode == VK_ESCAPE && down && g_sw) {
-            PostMessageW(g_main, WM_APP + 60, 2, 0);                 // cancel
-            return 1;
-        }
+        return false;
     }
-    return CallNextHookEx(g_kb, code, wp, lp);
-}
-
-void SwitcherStep(bool start) {   // called by main for WM_APP+60 and to install the hook
-    if (start) {
-        if (!g_kb && g_set.switcher) g_kb = SetWindowsHookExW(WH_KEYBOARD_LL, KbHook, g_inst, 0);
-    } else {
-        if (g_kb) { UnhookWindowsHookEx(g_kb); g_kb = nullptr; }
+    if (!down || !(GetAsyncKeyState(VK_MENU) & 0x8000)) return false;
+    if (k->vkCode == VK_TAB && g_set.switcher) {
+        g_altDown = true;
+        bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        PostMessageW(g_main, WM_APP + 60, 0, shift ? 1 : 0);     // step
+        return true;   // swallow so Windows' own switcher doesn't show
     }
+    if (k->vkCode == VK_ESCAPE && g_altDown) {
+        g_altDown = false;
+        PostMessageW(g_main, WM_APP + 60, 2, 0);                 // cancel
+        return true;
+    }
+    return false;
 }
 
 // handle the posted switcher actions on the main thread

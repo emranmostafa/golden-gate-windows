@@ -72,6 +72,10 @@ struct Settings {
     bool menubar = true, clock24 = false, clockSeconds = false, clockDate = true, clockCenter = true;
     bool showBattery = true;
     int panelHeight = 26;    // logical px
+    int panelGap = 0;        // logical px around the panel; 0 = attached to the screen edges
+    int panelRound = 0;      // corners: 0 square .. 100 a full pill
+    int panelSpacing = 16;   // logical px between the panel's items
+    int panelText = 100;     // text and icon size, %
     int panelGlass = 45;     // 0 = clearest glass, 100 = solid (opacity)
     int panelTint = 15;      // 0 = neutral grey glass, 100 = strongly accent-tinted
     int glassPreset = 1;     // 0 Clear, 1 Balanced, 2 Tinted (quick presets)
@@ -81,6 +85,9 @@ struct Settings {
     // when a window overlaps it, like macOS/Dash-to-Dock), 2 always auto-hide
     int dockHide = 1;
     int dockSize = 52, dockMagnifySize = 84;
+    int dockRound = 100;     // corners: 0 square .. 100 a full pill
+    int dockGap = 6;         // logical px between the Dock and the screen edge
+    int dockSpacing = 6;     // logical px between icons
     unsigned dockDotColor = 0;   // running dot: 0 automatic grey, 1 accent, else RGB
     int dlStyle = 0;            // Downloads stack: 0 fan, 1 grid, 2 automatic
     int iconStyle = 0;          // app icons: 0 original (as the taskbar shows), 1 macOS-style set
@@ -93,6 +100,7 @@ struct Settings {
     bool startAtLogin = true;
 };
 extern Settings g_set;
+inline float PanelBottom() { return (float)(g_set.panelGap + g_set.panelHeight); }   // from the top of the monitor, logical px
 void LoadSettings();
 void AutostartSync();   // start at login: per-user sign-in task (Run key fallback)
 void SaveSettings();
@@ -121,6 +129,10 @@ bool GfxInit();
 // by an ABGR tint whose alpha sets how glassy it is. Used for the menu bar and
 // the popup panels so they read as glass, not a solid bar.
 void EnableAcrylic(HWND hwnd, unsigned abgrTint);
+// the glass of the panel, the Dock and Notification Center: one colour, from the
+// Opacity and Tint settings, and one bright rim
+D2D1_COLOR_F GlassColor();
+D2D1_COLOR_F GlassRim();
 IDWriteTextFormat *Font(float size, DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL,
                         DWRITE_TEXT_ALIGNMENT a = DWRITE_TEXT_ALIGNMENT_LEADING, bool icon = false);
 float TextWidth(const std::wstring &s, float size, DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL, bool icon = false);
@@ -149,6 +161,7 @@ public:
     bool Visible() const { return hwnd && IsWindowVisible(hwnd); }
     HWND hwnd = nullptr;
     float scale = 1.f;          // DPI scale (1.0 = 96 DPI)
+    HMONITOR home = nullptr;    // set: belongs to this monitor, wherever the window is (panels, Dock)
     int width = 0, height = 0;  // pixels
     Kind kind = Glass;
     bool glassOk = false;
@@ -156,11 +169,15 @@ public:
     ID2D1RenderTarget *rt = nullptr;
     ID2D1SolidColorBrush *brush = nullptr;
     void Fill(D2D1_RECT_F r, D2D1_COLOR_F c, float radius = 0);
+    void Pill(D2D1_RECT_F r, D2D1_COLOR_F c) { Fill(r, c, std::min(r.right - r.left, r.bottom - r.top) / 2); }   // hover marks, buttons
     void Stroke(D2D1_RECT_F r, D2D1_COLOR_F c, float radius = 0, float w = 1.f);
     void Text(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float size,
               DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_NORMAL,
               DWRITE_TEXT_ALIGNMENT a = DWRITE_TEXT_ALIGNMENT_LEADING, bool icon = false);
-    void TextWrap(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float size);   // wraps onto more lines
+    // a symbol drawn so that its ink (not its font box) fits a size x size square
+    // around cx, cy; ref: take the size and place from this symbol instead
+    void Icon(wchar_t glyph, float cx, float cy, float size, D2D1_COLOR_F c, wchar_t ref = 0);
+    void TextWrap(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float size, bool centre = false);   // wraps onto more lines
     void Line(float x1, float y1, float x2, float y2, D2D1_COLOR_F c, float w = 1.f);
     void Circle(float cx, float cy, float r, D2D1_COLOR_F c, bool fill = true, float w = 1.f);
     void Bitmap(IWICBitmapSource *src, D2D1_RECT_F r, float opacity = 1.f);
@@ -213,7 +230,6 @@ IWICBitmapSource *ExeNativeIcon(const std::wstring &exePath);   // an exe's own 
 struct WinInfo { HWND hwnd; std::wstring title, exe, aumid; DWORD pid; };
 std::vector<WinInfo> ListAppWindows(HMONITOR onlyOn = nullptr);
 bool IsAppWindow(HWND h);
-bool IsFullscreenWindow(HWND h);       // fills its whole monitor (video/F11/game), not just maximized
 bool MonitorHasFullscreen(HMONITOR mon);   // the top app window on that monitor is full screen
 std::wstring WindowExe(HWND h, DWORD *pidOut = nullptr);
 std::wstring WindowAumid(HWND h);
@@ -225,17 +241,24 @@ void ForceForeground(HWND h);   // focus one of our windows even when Windows' f
 
 // -------------------------------------------------------------- modules ---
 void MenuBarStart();   void MenuBarStop();   void MenuBarRefresh();   void MenuBarReassert();   void MenuBarRetint();
-void DockStart();      void DockStop();      void DockRefresh();      void DockReassert();      void DockPeriodicRefresh();
+void MenuBarRelayout();   // height or gap changed
+void MenuBarReshape();    // corners, spacing or text size changed
+void MenuBarStatus();     // volume / network icons: read their state again
+void DockStart();      void DockStop();      void DockRefresh();      void DockReassert();      void DockPeriodicRefresh();   void DockRetint();
 void MenuBarFullscreenSync();   void DockFullscreenSync();   // step aside for a full-screen app
 void TaskbarKeepHidden();
 void ControlCenterToggle(RECT anchor);   void ControlCenterHide();
 void CalendarToggle(RECT anchor);        void CalendarHide();   // Notification Center, from the clock
+int VolumeLevel();                        // 0..100, -1 muted
+int NetworkKind();                        // 0 offline, 1 Wi-Fi, 2 wired
 void VolumeNudge(int steps);              // +/- 2% per step
 void OpenWindowsFlyout(int which);       // 0 sound output, 1 Wi-Fi: Windows' own popup, under the panel
 void FlyoutWatch();                       // keep Windows' Quick Settings popup under the panel while it's open
 void FlyoutHooksStart(); void FlyoutHooksStop();   // place that popup the moment it's shown
 void MissionControlToggle();
-void SwitcherStep(bool start);
+// marks the keys Golden Gate sends itself, so its own keyboard hook leaves them alone
+const ULONG_PTR GG_KEY_TAG = 0x47474B59;
+bool SwitcherKey(const KBDLLHOOKSTRUCT *k, bool down);   // Alt+Tab; true: keep the key from Windows
 void LaunchpadToggle();
 void SpotlightToggle();
 void SpotlightAppsChanged();   // the app list was re-read: redo an open search
@@ -247,6 +270,7 @@ void MenuBarTrack();   // per-monitor panels: rebuild any whose top app changed
 void HotCornersTick();
 void TaskbarApply();   void TaskbarRestore();
 void SettingsOpen();
+void RestartApp();   // start a fresh copy that takes over from this one
 HWND SettingsHwnd();
 void ShowConfirm(const std::wstring &title, const std::wstring &body, const std::wstring &okText, std::function<void()> ok);
 void ShowAbout();
@@ -286,6 +310,7 @@ void NotesRemove(const std::vector<UINT32> &ids);
 #define WM_GG_THEME       (WM_APP + 2)
 #define WM_GG_REFRESH     (WM_APP + 3)
 #define WM_GG_APPS        (WM_APP + 4)   // lParam: new app list from a background refresh
+#define WM_GG_LAYOUT      (WM_APP + 6)   // monitors, resolution or scale may have changed
 #define WM_GG_NOTES       (WM_APP + 5)   // lParam: NoteList *, owned by the receiver
 enum { HK_MISSION = 1, HK_SWITCH, HK_SPOTLIGHT, HK_LAUNCHPAD };
 extern HWND g_main;                  // hidden message window

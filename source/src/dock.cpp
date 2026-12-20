@@ -24,8 +24,9 @@ struct Dock : Surface {
     int dragIndex = -1;      // pinned icon being dragged (-1 = none)
     bool dragging = false;   // moved past the drag threshold
     float dragGrabX = 0;
-    int base, maxs;         // base and magnified icon size (px of art, logical)
-    float gap = 6, padX = 12, padY = 10;
+    int baseSet = 52, maxSet = 52;   // icon sizes from Settings
+    int base = 52, maxs = 52;        // sizes in use: smaller when the Dock wouldn't fit the monitor
+    float gap = 6, padX = 12, padY = 12;   // the same space around the icons on every side
     UINT_PTR anim = 0;
     bool reserved = false;
     RECT fanAnchor = {};
@@ -41,6 +42,9 @@ struct Dock : Surface {
     void RevealStep();
     RECT shownRect = {};                        // the dock's rect when fully shown
     float contentW = 0;                         // current (magnified) content width, logical px
+    int monBottom = 0;                          // its monitor's bottom edge, screen px
+    bool monitorBelow = false;                  // another monitor touches the bottom edge
+    int clipH = -1;                             // rows of the window left showing (-1: all)
     float winW = 0;                             // fixed window width (fully-magnified bound)
     UINT_PTR intelliTimer = 0;
     DWORD lastOverlapCheck = 0;                 // throttle the EnumWindows overlap scan
@@ -62,12 +66,14 @@ struct Dock : Surface {
     float x_of(int i);
     float x_of_downloads();
     void PositionWindow();
+    int SlabPx() { return (int)((base + padY * 2 + 1) * scale + 0.5f); }   // the visible bar; the window is taller
     bool Overlapped();
     bool CursorAtEdge();
     void IntelliTick();
 };
 
 static Dock *g_dock = nullptr;
+static bool g_dockFsHidden = false;   // hidden because a full-screen app covers its monitor
 bool DownloadsFanOpen();
 
 // Icon for a running app that has no app-list icon. Tries, in order: its AppsFolder
@@ -294,6 +300,20 @@ void Dock::Relayout(bool animate) {
     // compute target sizes along the row given the hovered x
     int n = (int)items.size();
     if (n == 0) return;
+    MONITORINFO mi = {sizeof(mi)};
+    if (!GetMonitorInfo(home, &mi)) return;   // unplugged: about to be rebuilt
+    float scl = scale;
+    float workW = (mi.rcWork.right - mi.rcWork.left) / scl - 16;
+    // too many icons for this monitor (a small one, or a high scale): shrink them to
+    // fit, as macOS does. Magnification widens the row by about three icons' growth.
+    gap = (float)g_set.dockSpacing;
+    float fixedW = padX * 2 + gap * (n - 1);
+    for (auto &it : items) if (it.separatorBefore) fixedW += 10;
+    base = baseSet; maxs = maxSet;
+    while (base > 16 && fixedW + base * n + (maxs - base) * 3 > workW) {
+        base--;
+        maxs = std::max(base, maxSet * base / baseSet);
+    }
     // first pass with current sizes to find centres, then size with magnification
     std::vector<float> sz(n);
     float total = padX * 2;
@@ -328,18 +348,16 @@ void Dock::Relayout(bool animate) {
     // and rebuilt per frame (see PERFORMANCE_AUDIT.md, P0). Content is centred.
     float maxW = padX * 2;
     for (int i = 0; i < n; i++) { maxW += (float)maxs + (i ? gap : 0); if (items[i].separatorBefore) maxW += 10; }
-    float dockH = (float)maxs + 30;
-    MONITORINFO mi = {sizeof(mi)};
-    GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-    float scl = scale;
-    float workW = (mi.rcWork.right - mi.rcWork.left) / scl - 16;
-    winW = std::min(maxW, workW);
+    float dockH = (float)maxs + padY + 1 + 30;   // room for the name tag above a full-size icon
+    winW = std::min(maxW + 12, workW);   // a little room for the shadow at the ends
     winW = std::max(winW, contentW);                 // never clip the content
     int pw = (int)(winW * scl + 0.5f), ph = (int)(dockH * scl + 0.5f);
     int cx = (mi.rcWork.left + mi.rcWork.right) / 2;
-    int bottom = mi.rcMonitor.bottom;
-    int margin = (int)(6 * scl);
+    int bottom = monBottom = mi.rcMonitor.bottom;
+    int margin = (int)(g_set.dockGap * scl);
     shownRect = {cx - pw / 2, bottom - ph - margin, cx + pw / 2, bottom - margin};
+    RECT under = {shownRect.left, bottom, shownRect.right, bottom + ph};
+    monitorBelow = MonitorFromRect(&under, MONITOR_DEFAULTTONULL) != nullptr;
     PositionWindow();
     Invalidate();
 }
@@ -349,16 +367,31 @@ void Dock::Relayout(bool animate) {
 void Dock::PositionWindow() {
     if (shownRect.right == shownRect.left) return;
     int ph = shownRect.bottom - shownRect.top;
-    int hiddenTop = shownRect.bottom + (int)(4 * scale);   // fully off the bottom
+    int hiddenTop = monBottom;   // fully off the bottom
     int top = (int)lroundf(hiddenTop + (shownRect.top - hiddenTop) * reveal);
     RECT r = {shownRect.left, top, shownRect.right, top + ph};
+    // with a monitor underneath, sliding down would show the Dock on that one: cut
+    // off whatever is past this monitor's bottom edge
+    int clip = -1;
+    if (monitorBelow) {
+        int vis = monBottom - top;
+        if (vis < ph) clip = std::max(0, vis);
+    }
+    auto cut = [&] {
+        clipH = clip;
+        SetWindowRgn(hwnd, clip < 0 ? nullptr : CreateRectRgn(0, 0, r.right - r.left, clip), TRUE);
+    };
+    // going down, cut first and then move; going up, the other way round
+    int was = clipH < 0 ? ph : clipH, now = clip < 0 ? ph : clip;
+    if (hwnd && now < was) cut();
     // sliding only: move the window. A layered window keeps its pixels, so there's
     // no need to redraw the whole Dock on every animation frame.
     if (hwnd && r.right - r.left == width && r.bottom - r.top == height) {
         SetWindowPos(hwnd, nullptr, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        return;
+    } else {
+        Move(r);
     }
-    Move(r);
+    if (hwnd && now > was) cut();
 }
 
 // a top-level window on the dock's monitor overlaps the shown dock area
@@ -383,7 +416,8 @@ static BOOL CALLBACK OverlapCb(HWND h, LPARAM lp) {
     return TRUE;
 }
 bool Dock::Overlapped() {
-    OverlapScan sc = {shownRect, MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), false};
+    OverlapScan sc = {shownRect, home, false};
+    sc.dock.top = shownRect.bottom - SlabPx();
     EnumWindows(OverlapCb, (LPARAM)&sc);
     return sc.hit;
 }
@@ -393,8 +427,9 @@ bool Dock::CursorAtEdge() {
     POINT p;
     GetCursorPos(&p);
     MONITORINFO mi = {sizeof(mi)};
-    GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-    if (p.y < mi.rcMonitor.bottom - (int)(2 * scale)) return false;
+    if (!GetMonitorInfo(home, &mi)) return false;   // unplugged: about to be rebuilt
+    if (p.y < mi.rcMonitor.bottom - (int)(2 * scale) || p.y >= mi.rcMonitor.bottom) return false;
+    if (p.x < mi.rcMonitor.left || p.x >= mi.rcMonitor.right) return false;   // on a monitor beside it
     int reach = (int)(contentW * scale) / 2 + (int)(60 * scale);
     int cx = (shownRect.left + shownRect.right) / 2;
     return abs(p.x - cx) <= reach;
@@ -462,10 +497,10 @@ void Dock::IntelliTick() {
     if (revealTarget > 0.5f) {
         POINT cp; GetCursorPos(&cp);
         MONITORINFO mi = {sizeof(mi)};
-        GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+        GetMonitorInfo(home, &mi);
         int half = (int)(contentW * scale / 2) + (int)(10 * scale);
         int cx = (shownRect.left + shownRect.right) / 2;
-        inZone = abs(cp.x - cx) <= half && cp.y >= shownRect.top && cp.y <= mi.rcMonitor.bottom;
+        inZone = abs(cp.x - cx) <= half && cp.y >= shownRect.top && cp.y < mi.rcMonitor.bottom;
     }
     bool hovering = inZone || hot >= 0 || hoverX >= 0 || PopupMenuOpen() || DownloadsFanOpen() || WindowPreviewsOpen();
     bool show;
@@ -517,16 +552,19 @@ void Dock::OnPaint() {
     float left = (w - contentW) / 2;
     if (left < 0) left = 0;
     float slabH = (float)base + padY * 2;
-    float slabTop = h - slabH;
-    float baseline = h - padY - 4;      // icon bottoms sit on this line
-    D2D1_RECT_F slab = D2D1::RectF(left + 1, slabTop, left + contentW - 1, h - 1);
-    for (int i = 6; i > 0; i--)
-        Fill(D2D1::RectF(slab.left - i * 0.5f, slab.top - i * 0.3f + 2, slab.right + i * 0.5f, slab.bottom + i * 0.5f),
-             WithAlpha(g_pal.shadow, 0.045f), 20 + i);
-    Fill(slab, g_pal.panel, 20);
-    Fill(slab, WithAlpha(g_pal.panelStrong, g_pal.dark ? 0.25f : 0.35f), 20);
+    float slabTop = h - 1 - slabH;
+    float baseline = h - 1 - padY;      // icon bottoms sit on this line
+    D2D1_RECT_F slab = D2D1::RectF(left, slabTop, left + contentW, h - 1);
+    const float rad = slabH / 2 * g_set.dockRound / 100.f;
+    // the shadow goes around the glass, not under it: it would darken the glass, which
+    // has to match the panel's
+    for (int i = 1; i <= 3; i++) {
+        float e = i - 0.5f;
+        Stroke(D2D1::RectF(slab.left - e, slab.top - e, slab.right + e, slab.bottom + e), WithAlpha(g_pal.shadow, 0.07f * (4 - i)), rad + e, 1);
+    }
+    Fill(slab, GlassColor(), rad);
     Stroke(D2D1::RectF(slab.left + 0.5f, slab.top + 0.5f, slab.right - 0.5f, slab.bottom - 0.5f),
-           WithAlpha(Rgb(0xFFFFFF), g_pal.dark ? 0.10f : 0.55f), 20, 1);
+           GlassRim(), std::max(0.f, rad - 0.5f), 1);
 
     float x = left + padX;
     for (size_t i = 0; i < items.size(); i++) {
@@ -542,7 +580,7 @@ void Dock::OnPaint() {
         if (it.icon) Bitmap(NormalizeIcon(it.icon), ir);
         else { Fill(ir, g_pal.hover, s * 0.22f); Text(it.label.substr(0, 1), ir, g_pal.text, s * 0.4f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER); }
         if (it.running)
-            Circle(x + s / 2, h - 5, 2.2f, g_set.dockDotColor == 0 ? g_pal.textDim
+            Circle(x + s / 2, h - 1 - padY / 2, 2.2f, g_set.dockDotColor == 0 ? g_pal.textDim
                                          : g_set.dockDotColor == 1 ? g_pal.accent : Rgb(g_set.dockDotColor), true);
         x += s + gap;
     }
@@ -552,10 +590,10 @@ void Dock::OnPaint() {
         float cx = 0, acc = left + padX;
         for (int i = 0; i <= hot; i++) { if (items[i].separatorBefore) acc += 10; if (i == hot) cx = acc + items[i].curSize / 2; acc += items[i].curSize + gap; }
         float tw = TextWidth(it.label, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-        float lx = cx - tw / 2 - 8, ly = std::max(1.f, baseline - it.curSize - 30);
-        Fill(D2D1::RectF(lx, ly, lx + tw + 16, ly + 24), g_pal.panelStrong, 7);
-        Stroke(D2D1::RectF(lx + 0.5f, ly + 0.5f, lx + tw + 15.5f, ly + 23.5f), g_pal.separator, 7, 1);
-        Text(it.label, D2D1::RectF(lx, ly, lx + tw + 16, ly + 24), g_pal.text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
+        float lx = cx - tw / 2 - 12, ly = std::max(1.f, baseline - it.curSize - 30);
+        Fill(D2D1::RectF(lx, ly, lx + tw + 24, ly + 24), g_pal.panelStrong, 12);
+        Stroke(D2D1::RectF(lx + 0.5f, ly + 0.5f, lx + tw + 23.5f, ly + 23.5f), g_pal.separator, 11.5f, 1);
+        Text(it.label, D2D1::RectF(lx, ly, lx + tw + 24, ly + 24), g_pal.text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 }
 
@@ -747,13 +785,13 @@ static void ReserveDock(Dock *d, bool add) {
     if (g_set.dockHide != 0) return;
     SHAppBarMessage(ABM_NEW, &abd);
     MONITORINFO mi = {sizeof(mi)};
-    GetMonitorInfo(MonitorFromWindow(d->hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-    RECT wr; GetWindowRect(d->hwnd, &wr);
+    if (!GetMonitorInfo(d->home, &mi)) return;
     abd.uEdge = ABE_BOTTOM;
     abd.rc = mi.rcMonitor;
-    abd.rc.top = wr.top - (int)(6 * d->scale);
+    int gaps = (int)(2 * g_set.dockGap * d->scale);
+    abd.rc.top = abd.rc.bottom - d->SlabPx() - gaps;
     SHAppBarMessage(ABM_QUERYPOS, &abd);
-    abd.rc.top = abd.rc.bottom - (wr.bottom - wr.top) - (int)(12 * d->scale);
+    abd.rc.top = abd.rc.bottom - d->SlabPx() - gaps;
     SHAppBarMessage(ABM_SETPOS, &abd);
 }
 
@@ -764,17 +802,19 @@ void CALLBACK DockIntelliTimer(HWND, UINT, UINT_PTR, DWORD) {
 void DockStart() {
     if (g_dock || !g_set.dock) return;
     g_dock = new Dock();
-    g_dock->base = g_set.dockSize;
-    g_dock->maxs = g_set.dockMagnify ? g_set.dockMagnifySize : g_set.dockSize;
+    g_dock->baseSet = g_set.dockSize;
+    g_dock->maxSet = g_set.dockMagnify ? g_set.dockMagnifySize : g_set.dockSize;
     MONITORINFO mi = {sizeof(mi)};
     HMONITOR pm = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     GetMonitorInfo(pm, &mi);
+    g_dock->home = pm;   // the Dock stays on the main monitor
     RECT r = {mi.rcWork.left, mi.rcWork.bottom - 100, mi.rcWork.left + 400, mi.rcWork.bottom};
     g_dock->Create(Surface::Layered, L"GoldenGateDock", WS_EX_TOPMOST | WS_EX_NOACTIVATE, r, nullptr);
     // start hidden if auto-hide, else shown; intellihide decides each tick
     g_dock->reveal = g_dock->revealTarget = (g_set.dockHide == 2) ? 0.f : 1.f;
     g_dock->Rebuild();
-    g_dock->Show(true, false);
+    g_dockFsHidden = MonitorHasFullscreen(pm);   // don't flash over a full-screen app
+    if (!g_dockFsHidden) g_dock->Show(true, false);
     SetWindowPos(g_dock->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     ReserveDock(g_dock, true);
     g_dock->intelliTimer = SetTimer(nullptr, 0, 30, DockIntelliTimer);
@@ -790,6 +830,8 @@ void DockStop() {
     g_dock = nullptr;
 }
 
+void DockRetint() { if (g_dock) g_dock->Invalidate(); }
+
 void DockRefresh() {
     if (g_dock) g_dock->Rebuild();
 }
@@ -802,8 +844,6 @@ void DockPeriodicRefresh() {
     g_dock->Rebuild();
 }
 
-static bool g_dockFsHidden = false;   // hidden because a full-screen app covers its monitor
-
 void DockReassert() {
     if (g_dock && g_dock->hwnd && !g_dockFsHidden)
         SetWindowPos(g_dock->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -812,7 +852,7 @@ void DockReassert() {
 // like the panel: step aside for a full-screen app on the Dock's monitor
 void DockFullscreenSync() {
     if (!g_dock || !g_dock->hwnd) { g_dockFsHidden = false; return; }
-    bool fs = MonitorHasFullscreen(MonitorFromWindow(g_dock->hwnd, MONITOR_DEFAULTTOPRIMARY));
+    bool fs = MonitorHasFullscreen(g_dock->home);
     // compare with the real visibility too: a Dock rebuilt during full screen
     // (display change, Explorer restart) starts visible
     if (fs == g_dockFsHidden && (!fs || !IsWindowVisible(g_dock->hwnd))) return;
@@ -922,7 +962,7 @@ void WindowPreviews::OnPaint() {
     for (int i = 0; i < (int)wins.size(); i++) {
         auto &p = wins[i];
         bool on = hot == i || hot == -2 - i;
-        if (on) Fill(p.cell, g_pal.hover, 10);
+        if (on) Fill(p.cell, g_pal.hover, 16);
         if (!p.thumb) {   // minimised (or no preview available): the app icon instead
             float s = 48, cx = (p.cell.left + p.cell.right) / 2, cy = p.cell.top + 6 + (PV_THUMB_H - 12) / 2;
             if (icon) Bitmap(NormalizeIcon(icon), D2D1::RectF(cx - s / 2, cy - s / 2 - 8, cx + s / 2, cy + s / 2 - 8));
@@ -947,8 +987,8 @@ void WindowPreviews::OnPaint() {
     for (int k = 0; k < (int)actions.size(); k++) {
         D2D1_RECT_F r = actionRects[k];
         if (actions[k].separator) { Line(PV_PAD, (r.top + r.bottom) / 2, w - PV_PAD, (r.top + r.bottom) / 2, g_pal.separator); continue; }
-        if (hot == 1000 + k) Fill(r, g_pal.accent, 7);
-        Text(actions[k].text, D2D1::RectF(r.left + 12, r.top, r.right - 12, r.bottom),
+        if (hot == 1000 + k) Pill(r, g_pal.accent);
+        Text(actions[k].text, D2D1::RectF(r.left + 16, r.top, r.right - 16, r.bottom),
              hot == 1000 + k ? g_pal.accentText : g_pal.text, 13);
     }
 }

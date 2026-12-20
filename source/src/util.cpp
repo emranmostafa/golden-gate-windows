@@ -130,6 +130,7 @@ void SendKeys(std::initializer_list<WORD> keys) {
             i.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
         in.push_back(i);
     }
+    for (auto &i : in) i.ki.dwExtraInfo = GG_KEY_TAG;
     SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
 }
 
@@ -140,6 +141,7 @@ void ActivateWindow(HWND h) {
     INPUT in[2] = {};
     in[0].type = in[1].type = INPUT_KEYBOARD;
     in[0].ki.wVk = in[1].ki.wVk = VK_MENU;
+    in[0].ki.dwExtraInfo = in[1].ki.dwExtraInfo = GG_KEY_TAG;
     in[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(2, in, sizeof(INPUT));
     SetForegroundWindow(h);
@@ -180,13 +182,20 @@ void LoadSettings() {
     s.clockDate = IniInt(L"menubar", L"date", d.clockDate);
     s.clockCenter = IniInt(L"menubar", L"center", d.clockCenter);
     s.showBattery = IniInt(L"menubar", L"battery", d.showBattery);
-    s.panelHeight = std::max(22, std::min(40, IniInt(L"menubar", L"height", d.panelHeight)));
+    s.panelHeight = std::max(22, std::min(56, IniInt(L"menubar", L"height", d.panelHeight)));
+    s.panelGap = std::max(0, std::min(20, IniInt(L"menubar", L"gap", d.panelGap)));
+    s.panelRound = std::max(0, std::min(100, IniInt(L"menubar", L"round", d.panelRound)));
+    s.panelSpacing = std::max(8, std::min(32, IniInt(L"menubar", L"spacing", d.panelSpacing)));
+    s.panelText = std::max(80, std::min(140, IniInt(L"menubar", L"text", d.panelText)));
     s.panelGlass = std::max(0, std::min(100, IniInt(L"menubar", L"glass", d.panelGlass)));
     s.panelTint = std::max(0, std::min(100, IniInt(L"menubar", L"tint", d.panelTint)));
     s.glassPreset = std::max(0, std::min(2, IniInt(L"menubar", L"glasspreset", d.glassPreset)));
     s.dock = IniInt(L"dock", L"enabled", d.dock);
     s.dlStyle = std::max(0, std::min(2, IniInt(L"dock", L"downloads", d.dlStyle)));
     s.iconStyle = std::max(0, std::min(1, IniInt(L"dock", L"iconstyle", d.iconStyle)));
+    s.dockRound = std::max(0, std::min(100, IniInt(L"dock", L"round", d.dockRound)));
+    s.dockGap = std::max(0, std::min(24, IniInt(L"dock", L"gap", d.dockGap)));
+    s.dockSpacing = std::max(0, std::min(20, IniInt(L"dock", L"spacing", d.dockSpacing)));
     s.dockMagnify = IniInt(L"dock", L"magnify", d.dockMagnify);
     s.dockDotColor = (unsigned)IniInt(L"dock", L"dotColor", (int)d.dockDotColor);
     s.dockAutohide = IniInt(L"dock", L"autohide", d.dockAutohide);
@@ -236,12 +245,19 @@ void SaveSettings() {
     IniPutInt(L"menubar", L"center", s.clockCenter);
     IniPutInt(L"menubar", L"battery", s.showBattery);
     IniPutInt(L"menubar", L"height", s.panelHeight);
+    IniPutInt(L"menubar", L"gap", s.panelGap);
+    IniPutInt(L"menubar", L"round", s.panelRound);
+    IniPutInt(L"menubar", L"spacing", s.panelSpacing);
+    IniPutInt(L"menubar", L"text", s.panelText);
     IniPutInt(L"menubar", L"glass", s.panelGlass);
     IniPutInt(L"menubar", L"tint", s.panelTint);
     IniPutInt(L"menubar", L"glasspreset", s.glassPreset);
     IniPutInt(L"dock", L"enabled", s.dock);
     IniPutInt(L"dock", L"downloads", s.dlStyle);
     IniPutInt(L"dock", L"iconstyle", s.iconStyle);
+    IniPutInt(L"dock", L"round", s.dockRound);
+    IniPutInt(L"dock", L"gap", s.dockGap);
+    IniPutInt(L"dock", L"spacing", s.dockSpacing);
     IniPutInt(L"dock", L"magnify", s.dockMagnify);
     IniPutInt(L"dock", L"dotColor", (int)s.dockDotColor);
     IniPutInt(L"dock", L"autohide", s.dockAutohide);
@@ -364,6 +380,7 @@ void ForceForeground(HWND h) {
     INPUT in[2] = {};
     in[0].type = in[1].type = INPUT_KEYBOARD;
     in[0].ki.wVk = in[1].ki.wVk = 0xFF;
+    in[0].ki.dwExtraInfo = in[1].ki.dwExtraInfo = GG_KEY_TAG;
     in[1].ki.dwFlags = KEYEVENTF_KEYUP;
     SendInput(2, in, sizeof(INPUT));
     SetForegroundWindow(h);

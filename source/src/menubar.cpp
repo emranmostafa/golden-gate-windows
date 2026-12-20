@@ -23,6 +23,13 @@ static unsigned PanelTint() {
     return (a << 24) | ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
 }
 
+D2D1_COLOR_F GlassColor() {
+    unsigned t = PanelTint();
+    float a = (t >> 24) / 255.f;   // a little denser than the tint over Windows' acrylic, which adds its own
+    return D2D1::ColorF((t & 255) / 255.f, ((t >> 8) & 255) / 255.f, ((t >> 16) & 255) / 255.f, a + (1 - a) * 0.35f);
+}
+D2D1_COLOR_F GlassRim() { return D2D1::ColorF(1, 1, 1, g_pal.dark ? 0.14f : 0.55f); }
+
 struct AppMenuSpec { std::wstring title; std::vector<MenuItem> items; };
 
 // standard menus for an app that doesn't give us its own; items drive the
@@ -152,8 +159,17 @@ struct Bar : Surface {
     void OnMouseLeave() override { if (hot != -1) { hot = -1; Invalidate(); } }
     LRESULT OnMessage(UINT msg, WPARAM wp, LPARAM lp, bool &handled) override;
     ULONGLONG lastFix = 0;   // throttle for the work-area watchdog
+    RECT placed = {};        // where the panel belongs
     bool fsHidden = false;   // hidden because a full-screen app is on this monitor
     void Rebuild();
+    // the mark under the pointer: a pill around text, a circle around an icon
+    float HoverH() { return std::min(H() - 4, 26 * std::max(1.f, g_set.panelText / 100.f)); }
+    void HoverDot(float cx) { Circle(cx, H() / 2, HoverH() / 2, g_pal.hover); }
+    void Hover(float x0, float x1) {
+        float ph = HoverH(), cx = (x0 + x1) / 2, half = std::max(x1 - x0 + 4, ph) / 2;
+        Pill(D2D1::RectF(cx - half, (H() - ph) / 2, cx + half, (H() + ph) / 2), g_pal.hover);
+    }
+    float Radius() { return H() / 2 * g_set.panelRound / 100.f; }
     void OpenLogoMenu(float x);
     void OpenAppMenu(int i, float x);
     void OpenStatusMenu(int id, float x);
@@ -165,6 +181,7 @@ struct Bar : Surface {
 
 static std::vector<Bar *> g_bars;
 static UINT_PTR g_timer = 0;
+static int g_vol = 100, g_net = 1;   // what the volume and network icons show
 
 std::wstring Bar::Clock() {
     SYSTEMTIME st;
@@ -238,79 +255,101 @@ void MenuBarTrack() {
 void Bar::OnPaint() {
     float h = H();
     // the bar itself is the acrylic backdrop; a faint hairline under it
-    Line(0, h - 0.5f, W(), h - 0.5f, g_pal.separator);
+    // (around it, once it has round corners or stands clear of the screen edges)
+    const float rad = Radius();
+    const float top = g_set.panelGap > 0 ? 0 : -rad * 2;   // attached to the top edge: only the lower corners are round
+    if (kind == Layered) {   // draws its own glass, like the Dock
+        Fill(D2D1::RectF(0, top, W(), h), GlassColor(), rad);
+        Stroke(D2D1::RectF(0.5f, top + 0.5f, W() - 0.5f, h - 0.5f), GlassRim(), std::max(0.f, rad - 0.5f), 1);
+    } else if (g_set.panelGap > 0) Stroke(D2D1::RectF(0.5f, 0.5f, W() - 0.5f, h - 0.5f), g_pal.separator, 0, 1);
+    else Line(0, h - 0.5f, W(), h - 0.5f, g_pal.separator);
+    const float sp = (float)g_set.panelSpacing, pad = std::min(6.f, sp / 2), k = g_set.panelText / 100.f;
+    const float edge = rad * 0.45f;   // keep the end items clear of round ends
     left.clear();
     right.clear();
     int zi = 0;
-    float x = 8;
+    float x = 8 + edge;
     // logo
-    float logoW = 30;
+    float logoW = 16 * k + sp - 2;
     {
         bool on = hot == zi;
-        if (on) Fill(D2D1::RectF(x - 3, 2, x + 20, h - 2), g_pal.hover, 6);
+        if (on) HoverDot(x + 8 * k);
         IWICBitmapSource *logo = ThemedIcon(L"..\\GoldenGate");   // not used; draw vector instead
         (void)logo;
         // draw the circle-in-ring mark
-        float cy = h / 2, cx = x + 8, r = 8;
+        float cy = h / 2, r = 8 * k, cx = x + r;
         Circle(cx, cy, r, g_pal.text, true);
         Circle(cx, cy, r * 0.78f, g_pal.panelStrong, true);
         Circle(cx, cy, r * 0.56f, g_pal.text, true);
-        left.push_back({x - 3, x + 20, zi++});
+        left.push_back({x - pad, x + 16 * k + pad - 1, zi++});
         x += logoW;
     }
     // app name (bold)
     {
         bool on = hot == zi;
-        float tw = TextWidth(appName, 13.5f, DWRITE_FONT_WEIGHT_BOLD);
-        if (on) Fill(D2D1::RectF(x - 4, 2, x + tw + 6, h - 2), g_pal.hover, 6);
-        Text(appName, D2D1::RectF(x, 0, x + tw + 4, h), g_pal.text, 13.5f, DWRITE_FONT_WEIGHT_BOLD);
-        left.push_back({x - 4, x + tw + 6, zi++});
-        x += tw + 16;
+        float tw = TextWidth(appName, 13.5f * k, DWRITE_FONT_WEIGHT_BOLD);
+        if (on) Hover(x - pad, x + tw + pad);
+        Text(appName, D2D1::RectF(x, 0, x + tw + 4, h), g_pal.text, 13.5f * k, DWRITE_FONT_WEIGHT_BOLD);
+        left.push_back({x - pad, x + tw + pad, zi++});
+        x += tw + sp;
     }
     // app menu titles
     for (size_t i = 0; i < menus.size(); i++) {
         bool on = hot == zi;
-        float tw = TextWidth(menus[i].title, 13, DWRITE_FONT_WEIGHT_NORMAL);
-        if (on) Fill(D2D1::RectF(x - 6, 2, x + tw + 6, h - 2), g_pal.hover, 6);
-        Text(menus[i].title, D2D1::RectF(x, 0, x + tw + 4, h), g_pal.text, 13);
-        left.push_back({x - 6, x + tw + 6, zi++});
-        x += tw + 16;
+        float tw = TextWidth(menus[i].title, 13 * k, DWRITE_FONT_WEIGHT_NORMAL);
+        if (on) Hover(x - pad, x + tw + pad);
+        Text(menus[i].title, D2D1::RectF(x, 0, x + tw + 4, h), g_pal.text, 13 * k);
+        left.push_back({x - pad, x + tw + pad, zi++});
+        x += tw + sp;
     }
     // ---- clock (far right, like macOS) unless centred
     clockText = Clock();
-    float cw = TextWidth(clockText, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-    float rx = W() - 12;
+    float cw = TextWidth(clockText, 12.5f * k, DWRITE_FONT_WEIGHT_MEDIUM);
+    float rx = W() - 12 - edge;
     if (!g_set.clockCenter) {
         float cx0 = rx - cw;
         bool chot = hot == 200;
-        if (chot) Fill(D2D1::RectF(cx0 - 6, 2, rx + 6, h - 2), g_pal.hover, 6);
-        Text(clockText, D2D1::RectF(cx0, 0, rx + 2, h), g_pal.text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-        clockZoneX0 = cx0 - 6; clockZoneX1 = rx + 6;
-        rx = cx0 - 16;
+        if (chot) Hover(cx0 - pad, rx + pad);
+        Text(clockText, D2D1::RectF(cx0, 0, rx + 2, h), g_pal.text, 12.5f * k, DWRITE_FONT_WEIGHT_MEDIUM);
+        clockZoneX0 = cx0 - pad; clockZoneX1 = rx + pad;
+        rx = cx0 - sp;
     }
     // status items, right-to-left: Control Center, Spotlight, battery, volume, Wi-Fi, clipboard, caffeine
-    auto addRight = [&](const std::wstring &glyph, int id, float size, DWRITE_FONT_WEIGHT wt, bool iconFont) {
-        float tw = TextWidth(glyph, size, wt, iconFont);
-        float x0 = rx - tw;
-        bool on = hot == id;
-        if (on) Fill(D2D1::RectF(x0 - 6, 2, rx + 6, h - 2), g_pal.hover, 6);
-        Text(glyph, D2D1::RectF(x0, 0, rx + 1, h), g_pal.text, size, wt, DWRITE_TEXT_ALIGNMENT_LEADING, iconFont);
-        right.push_back({x0 - 6, rx + 6, id});
-        rx = x0 - 16;
+    // every icon has the same size, whatever its share of the font's box, and a
+    // round mark; pixel-aligned centres keep the circles even
+    const float isz = std::min(15 * k, HoverH() - 5);
+    auto addIcon = [&](wchar_t glyph, int id, wchar_t ref = 0) {
+        float cx = floorf((rx - isz / 2) * scale + 0.5f) / scale;
+        if (hot == id) HoverDot(cx);
+        if (ref && ref != glyph) Icon(ref, cx, h / 2, isz, WithAlpha(g_pal.text, 0.3f));   // the whole symbol, faint, behind the lit part
+        Icon(glyph, cx, h / 2, isz, g_pal.text, ref);
+        right.push_back({cx - (isz + sp) / 2, cx + (isz + sp) / 2, id});
+        rx = cx - isz / 2 - sp;
     };
-    addRight(L"", 100, 15, DWRITE_FONT_WEIGHT_NORMAL, true);        // Control Center
-    if (g_set.spotlight) addRight(L"\uE721", 106, 14, DWRITE_FONT_WEIGHT_NORMAL, true); // Spotlight
+    addIcon(0xE9E9, 100);        // Control Center
+    if (g_set.spotlight) addIcon(0xE721, 106);   // Spotlight
     bool charging = false;
     int bat = g_set.showBattery ? BatteryPercent(charging) : -1;
     if (bat >= 0) {
+        // the battery itself, filled to its level (with a bolt while charging), then
+        // the number; one item, so one pill around both
+        int lv = std::min(10, (bat + 5) / 10);
+        wchar_t g = (wchar_t)(charging ? (lv == 10 ? 0xEA93 : lv == 9 ? 0xE83E : 0xE85A + lv) : (lv == 10 ? 0xE83F : 0xE850 + lv));
         wchar_t b[32];
-        swprintf(b, 32, L"%d%%%ls", bat, charging ? L" \uE945" : L"");
-        addRight(b, 103, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM, false);
+        swprintf(b, 32, L"%d%%", bat);
+        float tw = TextWidth(b, 12.5f * k, DWRITE_FONT_WEIGHT_MEDIUM), bw = 20 * k, x0 = rx - tw - 5 * k - bw;
+        if (hot == 103) Hover(x0 - pad, rx + pad);
+        Icon(g, x0 + bw / 2, h / 2, bw, g_pal.text);
+        Text(b, D2D1::RectF(rx - tw, 0, rx + 1, h), g_pal.text, 12.5f * k, DWRITE_FONT_WEIGHT_MEDIUM);
+        right.push_back({x0 - sp / 2, rx + sp / 2, 103});
+        rx = x0 - sp;
     }
-    addRight(L"", 104, 14, DWRITE_FONT_WEIGHT_NORMAL, true);       // volume
-    addRight(L"", 105, 14, DWRITE_FONT_WEIGHT_NORMAL, true);      // Wi-Fi
-    if (g_set.clipboard) addRight(L"", 101, 15, DWRITE_FONT_WEIGHT_NORMAL, true);
-    if (g_set.caffeine) addRight(L"", 102, 15, DWRITE_FONT_WEIGHT_NORMAL, true);
+    // louder lights more of the speaker's waves; crossed out when muted
+    if (g_vol < 0) addIcon(0xE74F, 104);
+    else addIcon(g_vol == 0 ? 0xE992 : g_vol < 34 ? 0xE993 : g_vol < 67 ? 0xE994 : 0xE995, 104, 0xE995);
+    addIcon(g_net == 2 ? 0xE839 : g_net ? 0xE701 : 0xF384, 105);      // Wi-Fi, a cable, or offline
+    if (g_set.clipboard) addIcon(0xF0E3, 101);
+    if (g_set.caffeine) addIcon(0xEC32, 102);
 
     // ---- centred clock sits between the app menus and the status items
     if (g_set.clockCenter) {
@@ -318,9 +357,9 @@ void Bar::OnPaint() {
         if (cx < x + 10) cx = x + 10;
         if (cx + cw > rx - 10) cx = rx - 10 - cw;
         bool chot = hot == 200;
-        if (chot) Fill(D2D1::RectF(cx - 6, 2, cx + cw + 6, h - 2), g_pal.hover, 6);
-        Text(clockText, D2D1::RectF(cx, 0, cx + cw + 2, h), g_pal.text, 12.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-        clockZoneX0 = cx - 6; clockZoneX1 = cx + cw + 6;
+        if (chot) Hover(cx - pad, cx + cw + pad);
+        Text(clockText, D2D1::RectF(cx, 0, cx + cw + 2, h), g_pal.text, 12.5f * k, DWRITE_FONT_WEIGHT_MEDIUM);
+        clockZoneX0 = cx - pad; clockZoneX1 = cx + cw + pad;
     }
 }
 
@@ -363,7 +402,7 @@ void Bar::EndWindowDrag(POINT c) {
         HMONITOR m = MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi = {sizeof(mi)};
         GetMonitorInfo(m, &mi);
-        int panelPx = (int)(g_set.panelHeight * DpiScaleForMonitor(m)) + 2;
+        int panelPx = (int)(PanelBottom() * DpiScaleForMonitor(m)) + 2;
         if (c.y < mi.rcMonitor.top + panelPx) {   // dropped back on a panel: maximise there
             SetWindowPos(w, nullptr, mi.rcWork.left + 40, mi.rcWork.top + 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             ShowWindow(w, SW_MAXIMIZE);
@@ -385,7 +424,7 @@ void Bar::OnMouse(UINT msg, float x, float y, WPARAM wp) {
     if (z < 0) for (auto &r : right) if (x >= r.x0 && x < r.x1) { statusId = r.id; break; }
     bool onClock = x >= clockZoneX0 && x < clockZoneX1;
     // scrolling over the volume icon changes the volume
-    if (msg == WM_MOUSEWHEEL) { if (statusId == 104) VolumeNudge(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1); return; }
+    if (msg == WM_MOUSEWHEEL) { if (statusId == 104) { VolumeNudge(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1 : -1); MenuBarStatus(); } return; }
     int newHot = z >= 0 ? z : (statusId >= 0 ? statusId : (onClock ? 200 : -1));
     if (newHot != hot) { hot = newHot; Invalidate(); }
     // the panel never takes the focus, so a click on it doesn't close these by itself
@@ -485,20 +524,23 @@ static void RegisterAppBar(Bar *b, bool add) {
 // before this, or SETPOS reserves nothing.
 static void PlaceBar(Bar *b, MONITORINFO &mi) {
     float sc = DpiScaleForMonitor(b->mon);
-    int h = (int)(BarH() * sc + 0.5f);
+    int h = (int)(BarH() * sc + 0.5f), gap = (int)(g_set.panelGap * sc + 0.5f);
+    int strip = h + 2 * gap;   // the same gap above and below
     RECT r = mi.rcMonitor;
-    r.bottom = r.top + h;
+    r.bottom = r.top + strip;
     if (g_set.menubar) {
         APPBARDATA abd = {sizeof(abd)};
         abd.hWnd = b->hwnd;
         abd.uEdge = ABE_TOP;
         abd.rc = mi.rcMonitor;
-        abd.rc.bottom = mi.rcMonitor.top + h;
+        abd.rc.bottom = mi.rcMonitor.top + strip;
         SHAppBarMessage(ABM_QUERYPOS, &abd);
-        abd.rc.bottom = abd.rc.top + h;
+        abd.rc.bottom = abd.rc.top + strip;
         SHAppBarMessage(ABM_SETPOS, &abd);
         r = abd.rc;
     }
+    InflateRect(&r, -gap, -gap);
+    b->placed = r;
     b->Move(r);
     SetWindowPos(b->hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
                  SWP_NOACTIVATE | (b->fsHidden ? 0 : SWP_SHOWWINDOW));
@@ -546,27 +588,49 @@ static BOOL CALLBACK MonCb(HMONITOR mon, HDC, LPRECT, LPARAM) {
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfo(mon, &mi);
     Bar *b = new Bar();
-    b->mon = mon;
+    b->mon = b->home = mon;
     b->primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
     float sc = DpiScaleForMonitor(mon);
     RECT r = mi.rcMonitor;
     r.bottom = r.top + (int)(BarH() * sc + 0.5f);
-    b->Create(Surface::Glass, L"GoldenGateMenuBar", WS_EX_TOPMOST | WS_EX_NOACTIVATE, r, nullptr, false);
+    // Windows' blurred glass only comes in rectangles, so a panel with round corners
+    // draws its own see-through glass, as the Dock does
+    b->Create(g_set.panelRound > 0 ? Surface::Layered : Surface::Glass, L"GoldenGateMenuBar", WS_EX_TOPMOST | WS_EX_NOACTIVATE, r, nullptr, false);
     // glassy translucent bar: low-alpha tint over a live blur of what's behind
-    EnableAcrylic(b->hwnd, PanelTint());
+    if (b->kind == Surface::Glass) EnableAcrylic(b->hwnd, PanelTint());
     g_bars.push_back(b);
+    // monitors can change under a running full-screen app (a game switching the
+    // resolution): don't flash the panel over it
+    b->fsHidden = MonitorHasFullscreen(mon);
     // register first (so the later SETPOS actually reserves space), then place
     RegisterAppBar(b, true);
     PlaceBar(b, mi);
     b->Rebuild();
-    b->Show(true, false);
+    if (!b->fsHidden) b->Show(true, false);
     return TRUE;
 }
 
+void MenuBarStatus() {
+    int v = VolumeLevel(), n = NetworkKind();
+    if (v == g_vol && n == g_net) return;
+    g_vol = v; g_net = n;
+    for (auto *b : g_bars) b->Invalidate();
+}
+void MenuBarRelayout() { for (auto *b : g_bars) { ReplaceBar(b); b->Invalidate(); } }
+void MenuBarReshape() {
+    // a round panel is a different kind of window (see MonCb)
+    if (!g_bars.empty() && (g_bars[0]->kind == Surface::Layered) != (g_set.panelRound > 0)) { MenuBarStop(); MenuBarStart(); }
+    for (auto *b : g_bars) b->Invalidate();
+}
+
 void CALLBACK MenuBarTimer(HWND, UINT, UINT_PTR, DWORD) {
+    MenuBarStatus();
     for (auto *b : g_bars) {
         b->Invalidate();   // clock tick
         EnsureReserved(b);
+        // Windows moves windows around when monitors come and go: put it back
+        RECT wr;
+        if (GetWindowRect(b->hwnd, &wr) && !EqualRect(&wr, &b->placed)) ReplaceBar(b);
         // stay above a newly-activated or maximized window (not a full-screen one)
         if (!b->fsHidden)
             SetWindowPos(b->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -589,7 +653,11 @@ void MenuBarFullscreenSync() {
 }
 
 void MenuBarRetint() {
-    for (auto *b : g_bars) EnableAcrylic(b->hwnd, PanelTint());
+    for (auto *b : g_bars) {
+        if (b->kind == Surface::Glass) EnableAcrylic(b->hwnd, PanelTint());
+        else b->Invalidate();
+    }
+    DockRetint();   // the same glass
 }
 
 void MenuBarReassert() {
@@ -600,6 +668,7 @@ void MenuBarReassert() {
 
 void MenuBarStart() {
     if (!g_bars.empty() || !g_set.menubar) return;
+    MenuBarStatus();
     EnumDisplayMonitors(nullptr, nullptr, MonCb, 0);
     g_timer = SetTimer(nullptr, 0, g_set.clockSeconds ? 1000 : 2000, MenuBarTimer);
 }

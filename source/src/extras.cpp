@@ -76,11 +76,11 @@ void ClipWin::OnPaint() {
     for (int i = 0; i < (int)g_clips.size(); i++) {
         float rowH = 46;
         if (y + rowH > 36 && y < h) {
-            if (i == hot) Fill(D2D1::RectF(8, y, w - 8, y + rowH - 4), g_pal.hover, 9);
+            if (i == hot) Fill(D2D1::RectF(8, y, w - 8, y + rowH - 4), g_pal.hover, (rowH - 4) / 2);
             std::wstring t = g_clips[i].text;
             for (auto &c : t) if (c == L'\n' || c == L'\r' || c == L'\t') c = L' ';
             if (t.size() > 90) t = t.substr(0, 89) + L"…";
-            Text(t, D2D1::RectF(16, y + 4, w - 16, y + rowH - 8), g_pal.text, 12.5f);
+            Text(t, D2D1::RectF(24, y + 4, w - 24, y + rowH - 8), g_pal.text, 12.5f);
         }
         y += 46;
     }
@@ -392,7 +392,7 @@ static int FlyoutWindowY(HWND h, int boxTop) {
     HMONITOR mon = MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfo(mon, &mi);
-    return mi.rcMonitor.top + (int)((g_set.panelHeight + 6) * DpiScaleForMonitor(mon)) - boxTop;
+    return mi.rcMonitor.top + (int)((PanelBottom() + 6) * DpiScaleForMonitor(mon)) - boxTop;
 }
 
 static void FlyoutMoveTo(HWND h, int y) {
@@ -491,7 +491,7 @@ static void ToastPlace(HWND h) {
     if (w < 250 * sc || w > 600 * sc || ht < 40 * sc) return;
     if (wr.right < mi.rcWork.right - 24 * sc || wr.bottom < mi.rcWork.bottom - 24 * sc) return;
     // the card itself starts about 30 px into the window
-    int y = mi.rcMonitor.top + (int)((g_set.panelHeight + 8 - 26) * sc);
+    int y = mi.rcMonitor.top + (int)((PanelBottom() + 8 - 26) * sc);
     if (y + ht >= mi.rcWork.bottom - 24 * sc) return;   // a full column of banners: leave it
     SetWindowPos(h, nullptr, wr.left, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }

@@ -12,7 +12,7 @@ static const float COL = 344, PAD = 14;                // the column of cards, a
 static const float GAP_R = 8, SHADOW = 24;             // glass to the screen edge; room for its shadow
 static const float SPILL = SHADOW + PAD, EDGE = PAD + GAP_R, TOP = 8;
 static const float CGAP = 12;                          // between cards
-static const float R_PANEL = 12, R_CARD = 8, R_BTN = 6;   // corners: only lightly rounded
+static const float R_PANEL = 18, R_CARD = 16;   // corners; buttons are pills
 static const unsigned RED_L = 0xFF3B30, RED_D = 0xFF453A, ORANGE = 0xFF9500;   // calendar red, second hand
 
 static const wchar_t *MONTHS[] = {L"January", L"February", L"March", L"April", L"May", L"June",
@@ -137,8 +137,8 @@ static std::wstring WhenText(ULONGLONG when) {
 }
 
 // ------------------------------------------------------------- backdrop ---
-// What's behind the column, shrunk and blurred, with the colours lifted a little so
-// the glass picks up the wallpaper like macOS' does. Kept in memory only.
+// What's behind the column, shrunk and blurred; the colours are left alone so the
+// glass matches the panel and the Dock. Kept in memory only.
 void NotifCenter::Capture(RECT r) {
     int w = r.right - r.left, h = r.bottom - r.top;
     backW = std::max(1, (w + DS - 1) / DS);
@@ -190,17 +190,18 @@ void NotifCenter::Capture(RECT r) {
         pass(back.data(), tmp.data(), backW, backH, 1, backW, R);
         pass(tmp.data(), back.data(), backH, backW, backW, 1, R);
     }
-    for (auto &p : back) {
+    // The clearer the glass, the more of the app behind shows: tone down what would
+    // hide the text (the brightest parts under dark glass, the darkest under light
+    // glass), all three channels alike so colours keep their hue.
+    float tone = std::max(0.f, std::min(1.f, (0.60f - GlassColor().a) / 0.15f));
+    if (tone > 0) for (auto &p : back) {
         float c[3] = {(float)(p & 255), (float)((p >> 8) & 255), (float)((p >> 16) & 255)};
         float l = c[0] * 0.114f + c[1] * 0.587f + c[2] * 0.299f;
-        // The glass itself is nearly clear, so what would hide the text is toned down
-        // here instead: the brightest parts under dark glass, the darkest under light
-        // glass, all three channels alike so colours keep their hue.
         float depth = std::max(1.f, g_pal.dark ? l : 255 - l);
-        float k = (depth < 90 ? depth * 0.9f : 81 + (depth - 90) * 0.22f) / depth;
+        float k = 1 - tone * (1 - (depth < 90 ? depth * 0.9f : 81 + (depth - 90) * 0.22f) / depth);
         DWORD o = 0xFF000000u;
         for (int i = 0; i < 3; i++) {
-            float v = std::max(0.f, std::min(255.f, l + (c[i] - l) * 1.35f));
+            float v = c[i];
             v = g_pal.dark ? v * k : 255 - (255 - v) * k;
             o |= (DWORD)v << (8 * i);
         }
@@ -209,8 +210,8 @@ void NotifCenter::Capture(RECT r) {
 }
 
 // -------------------------------------------------------------- drawing ---
-// the sheet of glass behind everything: mostly the blurred app behind it, with only a
-// faint tint. A bright rim, a thin dark outline and a shadow set it off from any app.
+// the sheet of glass behind everything: the blurred app behind it under the same
+// tint as the panel and the Dock. A bright rim, a thin dark outline and a shadow set it off from any app.
 void NotifCenter::Panel(D2D1_RECT_F r) {
     const float rad = R_PANEL;
     for (int i = 10; i >= 1; i--) {
@@ -218,21 +219,9 @@ void NotifCenter::Panel(D2D1_RECT_F r) {
         Fill(D2D1::RectF(r.left - e, r.top - e + 4, r.right + e, r.bottom + e + 4), Rgb(0x000000, 0.0055f * (11 - i)), rad + e);
     }
     if (glass) rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), glass);
-    // the panel's Glass setting makes it clearer or less so
-    float a = 0.06f + g_set.panelGlass / 100.f * 0.26f;
-    Fill(r, g_pal.dark ? Rgb(0x4A4A54, a) : Rgb(0xF4F4F8, a), rad);
-    // light falling on the glass from above
-    ID2D1GradientStopCollection *stops = nullptr;
-    ID2D1LinearGradientBrush *sheen = nullptr;
-    D2D1_GRADIENT_STOP gs[2] = {{0, Rgb(0xFFFFFF, g_pal.dark ? 0.10f : 0.35f)}, {1, Rgb(0xFFFFFF, 0)}};
-    if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &stops)) &&
-        SUCCEEDED(rt->CreateLinearGradientBrush(
-            D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, r.top), D2D1::Point2F(0, r.top + 160)), stops, &sheen)))
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), sheen);
-    SafeRelease(sheen);
-    SafeRelease(stops);
+    Fill(r, GlassColor(), rad);   // the same glass as the panel and the Dock
     Stroke(D2D1::RectF(r.left - 0.5f, r.top - 0.5f, r.right + 0.5f, r.bottom + 0.5f), Rgb(0x000000, g_pal.dark ? 0.45f : 0.16f), rad + 0.5f, 1);
-    Stroke(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), Rgb(0xFFFFFF, g_pal.dark ? 0.26f : 0.85f), rad - 0.5f, 1);
+    Stroke(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), GlassRim(), rad - 0.5f, 1);
 }
 
 // a card on the glass: a second pane, a little less clear so its text reads
@@ -277,7 +266,7 @@ void NotifCenter::NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act a
         // NormalizeIcon leaves a margin around the artwork; let it use the full box
         Bitmap(NormalizeIcon(icon), D2D1::RectF(ic.left - 2, ic.top - 2, ic.right + 2, ic.bottom + 2));
     } else {
-        Fill(ic, Red(), R_CARD);
+        Fill(ic, Red(), 10);
         Text(L"\xEA8F", ic, Rgb(0xFFFFFF), 18, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);   // bell
     }
     float tx = ic.right + 10, right = r.right - NP, ty = n.body.empty() ? (r.top + r.bottom) / 2 - 9 : r.top + NP - 1;
@@ -299,7 +288,7 @@ void NotifCenter::NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act a
 }
 
 void NotifCenter::Pill(D2D1_RECT_F r, const std::wstring &text, Act act, int g, bool icon) {
-    Card(r, R_BTN);
+    Card(r, (r.bottom - r.top) / 2);
     Text(text, r, g_pal.text, icon ? 10.f : 12.f, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER, icon);
     hits.push_back({r, act, g, -1});
 }
@@ -688,6 +677,6 @@ void CalendarDemo(bool expanded) {
     MONITORINFO mi = {sizeof(mi)};
     HMONITOR mon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
     GetMonitorInfo(mon, &mi);
-    g_nc->Open(ColumnRect(mon, mi.rcMonitor.top + (int)(g_set.panelHeight * DpiScaleForMonitor(mon))));
+    g_nc->Open(ColumnRect(mon, mi.rcMonitor.top + (int)(PanelBottom() * DpiScaleForMonitor(mon))));
     if (expanded) g_nc->expanded.insert(L"Chrome");
 }

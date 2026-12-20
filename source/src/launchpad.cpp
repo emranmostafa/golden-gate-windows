@@ -70,7 +70,7 @@ void Launchpad::OnPaint() {
         if (cy + cellH > H()) break;
         float is = 60;
         D2D1_RECT_F ir = D2D1::RectF(cx - is / 2, cy, cx + is / 2, cy + is);
-        if (i == hot) Fill(D2D1::RectF(cx - cellW / 2 + 6, cy - 8, cx + cellW / 2 - 6, cy + cellH - 18), g_pal.hover, 14);
+        if (i == hot) Fill(D2D1::RectF(cx - cellW / 2 + 6, cy - 8, cx + cellW / 2 - 6, cy + cellH - 18), g_pal.hover, 24);
         if (shown[i].icon) Bitmap(shown[i].icon, ir, t);
         std::wstring nm = shown[i].name;
         if (nm.size() > 16) nm = nm.substr(0, 15) + L"…";
@@ -288,12 +288,12 @@ void Spotlight::OnPaint() {
     float y = 56;
     for (int i = 0; i < (int)results.size() && i < 8; i++) {
         float rowH = 52;
-        if (i == sel) Fill(D2D1::RectF(8, y + 3, w - 8, y + rowH - 3), g_pal.accent, 10);
+        if (i == sel) Pill(D2D1::RectF(8, y + 3, w - 8, y + rowH - 3), g_pal.accent);
         D2D1_COLOR_F fg = i == sel ? g_pal.accentText : g_pal.text;
-        if (results[i].icon) Bitmap(results[i].icon, D2D1::RectF(16, y + 8, 52, y + 44));
-        else { Text(results[i].kind == 1 ? L"" : L"", D2D1::RectF(18, y, 54, y + rowH), fg, 18, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true); }
-        Text(results[i].title, D2D1::RectF(60, y + 7, w - 16, y + 30), fg, 14.5f, DWRITE_FONT_WEIGHT_MEDIUM);
-        Text(results[i].sub, D2D1::RectF(60, y + 28, w - 16, y + 48), WithAlpha(fg, 0.65f), 11.5f);
+        if (results[i].icon) Bitmap(results[i].icon, D2D1::RectF(22, y + 8, 58, y + 44));
+        else { Text(results[i].kind == 1 ? L"" : L"", D2D1::RectF(28, y, 60, y + rowH), fg, 18, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true); }
+        Text(results[i].title, D2D1::RectF(68, y + 7, w - 26, y + 30), fg, 14.5f, DWRITE_FONT_WEIGHT_MEDIUM);
+        Text(results[i].sub, D2D1::RectF(68, y + 28, w - 26, y + 48), WithAlpha(fg, 0.65f), 11.5f);
         y += rowH;
     }
 }

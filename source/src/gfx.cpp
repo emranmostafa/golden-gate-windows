@@ -239,7 +239,7 @@ bool Surface::Create(Kind k, const wchar_t *title, DWORD exStyle, RECT r, HWND o
     hwnd = CreateWindowExW(ex, L"GoldenGateSurface", title, WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                            owner, nullptr, g_inst, this);
     if (!hwnd) return false;
-    scale = DpiScaleForMonitor(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST));
+    scale = DpiScaleForMonitor(home ? home : MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST));
     width = r.right - r.left;
     height = r.bottom - r.top;
     if (k == Glass) {
@@ -276,7 +276,7 @@ void Surface::Invalidate() {
 
 void Surface::Move(RECT r) {
     if (!hwnd) return;
-    float ns = DpiScaleForMonitor(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST));
+    float ns = DpiScaleForMonitor(home ? home : MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST));
     bool sizeChanged = (r.right - r.left != width) || (r.bottom - r.top != height) || ns != scale;
     width = r.right - r.left;
     height = r.bottom - r.top;
@@ -385,10 +385,51 @@ void Surface::Text(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float s
     brush->SetColor(c);
     rt->DrawTextW(s.c_str(), (UINT32)s.size(), Font(size, w, a, icon), r, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
-void Surface::TextWrap(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float size) {
+static IDWriteFontFace *IconFace() {
+    static IDWriteFontFace *face = [] {
+        IDWriteFontFace *f = nullptr;
+        IDWriteFontCollection *col = nullptr;
+        IDWriteFontFamily *fam = nullptr;
+        IDWriteFont *font = nullptr;
+        UINT32 idx;
+        BOOL exists = FALSE;
+        if (SUCCEEDED(g_dw->GetSystemFontCollection(&col, FALSE)) && SUCCEEDED(col->FindFamilyName(g_iconFont.c_str(), &idx, &exists)) && exists &&
+            SUCCEEDED(col->GetFontFamily(idx, &fam)) &&
+            SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)))
+            font->CreateFontFace(&f);
+        if (font) font->Release();
+        if (fam) fam->Release();
+        if (col) col->Release();
+        return f;
+    }();
+    return face;
+}
+void Surface::Icon(wchar_t glyph, float cx, float cy, float size, D2D1_COLOR_F c, wchar_t ref) {
+    IDWriteFontFace *face = IconFace();
+    UINT32 cp[2] = {glyph, ref ? ref : glyph};
+    UINT16 gi[2] = {};
+    DWRITE_GLYPH_METRICS m = {};
+    DWRITE_FONT_METRICS fm = {};
+    if (face && SUCCEEDED(face->GetGlyphIndices(cp, 2, gi)) && gi[0] && gi[1] && SUCCEEDED(face->GetDesignGlyphMetrics(&gi[1], 1, &m, FALSE))) {
+        face->GetMetrics(&fm);
+        float iw = (float)m.advanceWidth - m.leftSideBearing - m.rightSideBearing;
+        float ih = (float)m.advanceHeight - m.topSideBearing - m.bottomSideBearing;
+        if (iw > 0 && ih > 0) {
+            float u = size / std::max(iw, ih);   // DIPs per font unit
+            float x = cx - (m.leftSideBearing + iw / 2) * u;
+            float y = cy + (m.verticalOriginY - m.topSideBearing - ih / 2) * u;
+            DWRITE_GLYPH_RUN run = {face, u * fm.designUnitsPerEm, 1, gi, nullptr, nullptr, FALSE, 0};
+            brush->SetColor(c);
+            rt->DrawGlyphRun(D2D1::Point2F(x, y), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
+            return;
+        }
+    }
+    Text(std::wstring(1, glyph), D2D1::RectF(cx - size, cy - size, cx + size, cy + size), c, size, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true);
+}
+void Surface::TextWrap(const std::wstring &s, D2D1_RECT_F r, D2D1_COLOR_F c, float size, bool centre) {
     if (s.empty()) return;
     IDWriteTextLayout *l = nullptr;
-    if (FAILED(g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), Font(size, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, false),
+    if (FAILED(g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), Font(size, DWRITE_FONT_WEIGHT_NORMAL, centre ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING, false),
                                       std::max(1.f, r.right - r.left), std::max(1.f, r.bottom - r.top), &l)))
         return;
     l->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -477,6 +518,9 @@ LRESULT CALLBACK Surface::Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DPICHANGED: {
+        // a panel or the Dock is laid out for its own monitor: never take Windows'
+        // suggested size, rebuild if that monitor's scale really changed
+        if (s->home) { PostMessageW(g_main, WM_GG_LAYOUT, 0, 0); return 0; }
         RECT *r = (RECT *)lp;
         s->Move(*r);
         return 0;

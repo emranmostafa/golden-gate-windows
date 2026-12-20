@@ -36,7 +36,7 @@ struct SettingsWin : Surface {
     std::vector<Page> pages;
     int page = 0;
     int hotRow = -1;
-    float scroll = 0;
+    float scroll = 0, maxScroll = 0;   // maxScroll: measured while painting
     bool choiceOpen = false;
     int choiceRow = -1;
     void BuildPages();
@@ -48,6 +48,12 @@ struct SettingsWin : Surface {
     static constexpr float kNavTop = 54;   // first sidebar entry (below the "Golden Gate" heading)
     Row *dragRow = nullptr;   // slider being dragged (mouse captured)
     int dragVal = 0, dragStart = 0;
+    // the switch being flipped, for its short animation
+    static constexpr float FLIP_MS = 220;
+    static const UINT_PTR FLIP_TIMER = 7;
+    const Row *flipRow = nullptr;
+    ULONGLONG flipStart = 0;
+    void Flip(const Row *r) { flipRow = r; flipStart = GetTickCount64(); SetTimer(hwnd, FLIP_TIMER, 10, nullptr); Invalidate(); }
     void SliderTo(float x);
     void EndSliderDrag();
 };
@@ -114,10 +120,10 @@ void SettingsWin::BuildPages() {
     pages.push_back(ap);
 
     // -------- Menu Bar
-    Page mb; mb.name = L"Panel"; mb.glyph = L"";
+    Page mb; mb.name = L"Panel"; mb.glyph = L"\xE737";
     mb.rows.push_back({C_SWITCH, L"Show the panel", L"The macOS-style menu bar at the top",
         []() { return g_set.menubar; }, [](int v) { g_set.menubar = v; MenuBarStop(); if (v) MenuBarStart(); ApplyLive(); }});
-    mb.rows.push_back({C_SEG, L"Glass style", L"Clear, Balanced or Tinted; the sliders below fine-tune it",
+    mb.rows.push_back({C_SEG, L"Glass style", L"Also for the Dock and Notification Center; the sliders below fine-tune it",
         []() { return g_set.glassPreset; }, [](int v) {
             g_set.glassPreset = v;
             if (v == 0) { g_set.panelGlass = 20; g_set.panelTint = 0; }
@@ -135,10 +141,36 @@ void SettingsWin::BuildPages() {
     mb.rows.back().unit = L"%";
     mb.rows.back().stops = {0, 25, 50, 75, 100};
     mb.rows.back().preview = [](int v) { g_set.panelTint = v; MenuBarRetint(); };
+    mb.rows.push_back({C_HEADER, L"Size and shape"});
     mb.rows.push_back({C_SLIDER, L"Height", L"Thickness of the panel",
-        []() { return g_set.panelHeight; }, [](int v) { g_set.panelHeight = v; MenuBarStop(); MenuBarStart(); ApplyLive(); }, {}, 22, 40});
-    mb.rows.back().unit = L" px";   // rebuilding the panels per pixel lagged: applied on release
-    mb.rows.back().stops = {22, 26, 31, 36, 40};
+        []() { return g_set.panelHeight; }, [](int v) { g_set.panelHeight = v; MenuBarRelayout(); ApplyLive(); }, {}, 22, 56});
+    mb.rows.back().unit = L" px";   // resizes every maximized window too: applied on release
+    mb.rows.back().stops = {22, 28, 36, 46, 56};
+    mb.rows.push_back({C_SLIDER, L"Gap", L"Space around the panel, so it floats; 0 attaches it to the screen edges",
+        []() { return g_set.panelGap; }, [](int v) { g_set.panelGap = v; MenuBarRelayout(); ApplyLive(); }, {}, 0, 20});
+    mb.rows.back().unit = L" px";
+    mb.rows.back().stops = {0, 4, 8, 12, 20};
+    mb.rows.push_back({C_SLIDER, L"Roundness", L"0 is square, 100 a full pill. Round glass is see-through but not blurred",
+        []() { return g_set.panelRound; }, [](int v) { g_set.panelRound = v; MenuBarReshape(); ApplyLive(); }, {}, 0, 100});
+    mb.rows.back().unit = L"%";
+    mb.rows.back().stops = {0, 25, 50, 75, 100};
+    mb.rows.back().preview = [](int v) { g_set.panelRound = v; MenuBarReshape(); };
+    mb.rows.push_back({C_SLIDER, L"Spacing", L"Between the items on the panel",
+        []() { return g_set.panelSpacing; }, [](int v) { g_set.panelSpacing = v; MenuBarReshape(); ApplyLive(); }, {}, 8, 32});
+    mb.rows.back().unit = L" px";
+    mb.rows.back().stops = {8, 16, 24, 32};
+    mb.rows.back().preview = [](int v) { g_set.panelSpacing = v; MenuBarReshape(); };
+    mb.rows.push_back({C_SLIDER, L"Text and icon size", L"",
+        []() { return g_set.panelText; }, [](int v) { g_set.panelText = v; MenuBarReshape(); ApplyLive(); }, {}, 80, 140});
+    mb.rows.back().unit = L"%";
+    mb.rows.back().stops = {80, 100, 120, 140};
+    mb.rows.back().preview = [](int v) { g_set.panelText = v; MenuBarReshape(); };
+    mb.rows.push_back({C_BUTTON, L"Reset size and shape", L"", nullptr, nullptr, {}, 0, 100, []() {
+        Settings d;
+        g_set.panelHeight = d.panelHeight; g_set.panelGap = d.panelGap; g_set.panelRound = d.panelRound;
+        g_set.panelSpacing = d.panelSpacing; g_set.panelText = d.panelText;
+        MenuBarRelayout(); ApplyLive();
+    }});
     mb.rows.push_back({C_HEADER, L"Clock"});
     mb.rows.push_back({C_SWITCH, L"24-hour clock", L"",
         []() { return g_set.clock24; }, [](int v) { g_set.clock24 = v; MenuBarRefresh(); ApplyLive(); }});
@@ -153,13 +185,27 @@ void SettingsWin::BuildPages() {
     pages.push_back(mb);
 
     // -------- Dock
-    Page dk; dk.name = L"Dock"; dk.glyph = L"";
+    Page dk; dk.name = L"Dock"; dk.glyph = L"\xE90E";
     dk.rows.push_back({C_SWITCH, L"Show the Dock", L"",
         []() { return g_set.dock; }, [](int v) { g_set.dock = v; DockStop(); if (v) DockStart(); ApplyLive(); }});
     dk.rows.push_back({C_SLIDER, L"Icon size", L"",
         []() { return g_set.dockSize; }, [](int v) { g_set.dockSize = v; g_set.dockMagnifySize = std::max(g_set.dockMagnifySize, v + 10); DockStop(); DockStart(); ApplyLive(); }, {}, 32, 84});
     dk.rows.back().unit = L" px";   // restarting the Dock per pixel lagged: applied on release
     dk.rows.back().stops = {32, 44, 52, 64, 76, 84};
+    dk.rows.push_back({C_SLIDER, L"Roundness", L"0 is square, 100 a full pill",
+        []() { return g_set.dockRound; }, [](int v) { g_set.dockRound = v; DockRefresh(); ApplyLive(); }, {}, 0, 100});
+    dk.rows.back().unit = L"%";
+    dk.rows.back().stops = {0, 25, 50, 75, 100};
+    dk.rows.back().preview = [](int v) { g_set.dockRound = v; DockRefresh(); };
+    dk.rows.push_back({C_SLIDER, L"Gap", L"Between the Dock and the bottom of the screen",
+        []() { return g_set.dockGap; }, [](int v) { g_set.dockGap = v; DockStop(); DockStart(); ApplyLive(); }, {}, 0, 24});
+    dk.rows.back().unit = L" px";
+    dk.rows.back().stops = {0, 6, 12, 18, 24};
+    dk.rows.push_back({C_SLIDER, L"Spacing", L"Between the icons",
+        []() { return g_set.dockSpacing; }, [](int v) { g_set.dockSpacing = v; DockRefresh(); ApplyLive(); }, {}, 0, 20});
+    dk.rows.back().unit = L" px";
+    dk.rows.back().stops = {0, 6, 12, 20};
+    dk.rows.back().preview = [](int v) { g_set.dockSpacing = v; DockRefresh(); };
     dk.rows.push_back({C_COLOR, L"Running dot colour", L"The dot under open apps. First: automatic grey; second: your accent colour",
         []() { return (int)g_set.dockDotColor; }, [](int v) { g_set.dockDotColor = (unsigned)v; DockRefresh(); ApplyLive(); }});
     dk.rows.back().colors = {kColorAuto, kColorAccent, 0xFFFFFF, 0x3478F6, 0x30D158, 0xFF9F0A, 0xFF375F, 0xBF5AF2};
@@ -177,13 +223,13 @@ void SettingsWin::BuildPages() {
     pages.push_back(dk);
 
     // -------- Features
-    Page ft; ft.name = L"Features"; ft.glyph = L"";
+    Page ft; ft.name = L"Features"; ft.glyph = L"\xEA86";
     ft.rows.push_back({C_SWITCH, L"Mission Control", L"Top-left hot corner, or Ctrl+Up, shows all windows",
         []() { return g_set.missionControl; }, [](int v) { g_set.missionControl = v; ApplyLive(); }});
     ft.rows.push_back({C_SWITCH, L"Hot corner", L"Push into the top-left corner for Mission Control",
         []() { return g_set.hotCorner; }, [](int v) { g_set.hotCorner = v; ApplyLive(); }});
     ft.rows.push_back({C_SWITCH, L"Cover-flow Alt+Tab", L"Replace the Windows switcher",
-        []() { return g_set.switcher; }, [](int v) { g_set.switcher = v; SwitcherStep(false); if (v) SwitcherStep(true); ApplyLive(); }});
+        []() { return g_set.switcher; }, [](int v) { g_set.switcher = v; ApplyLive(); }});
     ft.rows.push_back({C_SWITCH, L"Launchpad", L"A full-screen grid of all apps (Ctrl+Space, or F4)",
         []() { return g_set.launchpad; }, [](int v) { g_set.launchpad = v; ApplyLive(); }});
     ft.rows.push_back({C_SWITCH, L"Spotlight search", L"Tap the Windows key to search; Win+A opens the Start menu",
@@ -197,18 +243,26 @@ void SettingsWin::BuildPages() {
     pages.push_back(ft);
 
     // -------- Windows
-    Page wn; wn.name = L"Windows"; wn.glyph = L"";
+    Page wn; wn.name = L"Windows"; wn.glyph = L"\xE7F4";
     wn.rows.push_back({C_SEG, L"Windows taskbar", L"Hidden gives the most macOS-like desktop",
         []() { return g_set.taskbar; }, [](int v) { g_set.taskbar = v; TaskbarApply(); ApplyLive(); },
         {L"Shown", L"Auto-hide", L"Hidden"}});
     wn.rows.push_back({C_SWITCH, L"Start Golden Gate at login", L"",
         []() { return g_set.startAtLogin; }, [](int v) { g_set.startAtLogin = v; SaveSettings(); }});
     wn.rows.push_back({C_HEADER, L"About"});
-    wn.rows.push_back({C_BUTTON, L"About Golden Gate", L"", nullptr, nullptr, {}, 0, 100, []() { ShowAbout(); }});
+    wn.rows.push_back({C_BUTTON, L"About Golden Gate", L"Version, licences and credits", nullptr, nullptr, {}, 0, 100, []() { ShowAbout(); }});
+    wn.rows.push_back({C_BUTTON, L"Restart Golden Gate", L"If the panel or the Dock isn't showing properly", nullptr, nullptr, {}, 0, 100, []() { RestartApp(); }});
     wn.rows.push_back({C_BUTTON, L"Restore Windows look", L"Undo every change Golden Gate made", nullptr, nullptr, {}, 0, 100,
         []() { ShowConfirm(L"Restore Windows", L"Put the cursor, colours, wallpaper and taskbar back the way Windows had them? Golden Gate keeps running.", L"Restore",
             []() { ThemeRestoreAll(); TaskbarRestore(); }); }});
     pages.push_back(wn);
+}
+
+// every option as wide as the longest one needs
+static float SegW(const Row &row) {
+    float w = 72;
+    for (auto &o : row.options) w = std::max(w, TextWidth(o, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 22);
+    return w;
 }
 
 void SettingsWin::OnPaint() {
@@ -223,10 +277,10 @@ void SettingsWin::OnPaint() {
     float y = kNavTop;
     for (int i = 0; i < (int)pages.size(); i++) {
         D2D1_RECT_F r = D2D1::RectF(10, y, sidebarW - 10, y + 36);
-        if (i == page) Fill(r, g_pal.accent, 8);
+        if (i == page) Pill(r, g_pal.accent);
         D2D1_COLOR_F fg = i == page ? g_pal.accentText : g_pal.text;
-        Text(pages[i].glyph, D2D1::RectF(20, y, 44, y + 36), fg, 14, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true);
-        Text(pages[i].name, D2D1::RectF(48, y, sidebarW - 10, y + 36), fg, 13.5f, DWRITE_FONT_WEIGHT_MEDIUM);
+        Text(pages[i].glyph, D2D1::RectF(24, y, 48, y + 36), fg, 14, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        Text(pages[i].name, D2D1::RectF(52, y, sidebarW - 14, y + 36), fg, 13.5f, DWRITE_FONT_WEIGHT_MEDIUM);
         y += 40;
     }
     // page content
@@ -248,10 +302,11 @@ void SettingsWin::OnPaint() {
         float ctlR = cx + cw - 16;
         float ctlW = 0;
         switch (row.type) {
-        case C_SWITCH: ctlW = 44; break;
-        case C_SEG:    ctlW = 72.f * row.options.size(); break;
+        case C_SWITCH: ctlW = 56; break;
+        case C_SEG:    ctlW = SegW(row) * row.options.size(); break;
         case C_SLIDER: ctlW = 200 + 56; break;   // value label + track
         case C_CHOICE: ctlW = 180; break;
+        case C_BUTTON: ctlW = TextWidth(row.label, 13, DWRITE_FONT_WEIGHT_MEDIUM) + 32; break;   // says it all itself
         case C_COLOR:  ctlW = (24 + 8) * (float)SwatchesOf(row).size() - 8; break;
         default: break;
         }
@@ -259,25 +314,43 @@ void SettingsWin::OnPaint() {
         float subH = row.sub.empty() ? 0 : TextHeight(row.sub, 11.5f, textR - textL);
         float rh = row.sub.empty() ? 52 : std::max(60.f, 30 + subH + 14);
         row.rect = D2D1::RectF(cx, y, cx + cw, y + rh);
-        Fill(D2D1::RectF(cx, y, cx + cw, y + rh - 6), g_pal.panel, 12);
-        Text(row.label, D2D1::RectF(textL, y + (row.sub.empty() ? 0 : 8), textR, y + (row.sub.empty() ? rh - 6 : 30)),
+        Fill(D2D1::RectF(cx, y, cx + cw, y + rh - 6), g_pal.panel, 18);
+        if (row.type != C_BUTTON) Text(row.label, D2D1::RectF(textL, y + (row.sub.empty() ? 0 : 8), textR, y + (row.sub.empty() ? rh - 6 : 30)),
              g_pal.text, 13.5f, DWRITE_FONT_WEIGHT_MEDIUM);
         if (!row.sub.empty())
-            TextWrap(row.sub, D2D1::RectF(textL, y + 30, textR, y + 30 + subH + 2), g_pal.textDim, 11.5f);
+            {
+            float sy = row.type == C_BUTTON ? y + (rh - 6 - subH) / 2 : y + 30;
+            TextWrap(row.sub, D2D1::RectF(textL, sy, textR, sy + subH + 2), g_pal.textDim, 11.5f);
+        }
         // control on the right
         if (row.type == C_SWITCH) {
             bool on = row.get() != 0;
-            float sw = 44, sh = 26, sx = ctlR - sw, sy = y + (rh - 6 - sh) / 2;
-            Fill(D2D1::RectF(sx, sy, sx + sw, sy + sh), on ? g_pal.accent : g_pal.hover, sh / 2);
-            Circle(on ? sx + sw - sh / 2 : sx + sh / 2, sy + sh / 2, sh / 2 - 3, Rgb(0xFFFFFF), true);
+            // a wide capsule with a pill for a knob. Flipping it slides the knob across,
+            // swollen and see-through like a drop of glass on the way
+            float sw = 56, sh = 26, sx = ctlR - sw, sy = y + (rh - 6 - sh) / 2, kw = 34, kh = 20, in = 3;
+            float p = on ? 1.f : 0.f, glass = 0;
+            if (flipRow == &row) {
+                float t = std::min(1.f, (GetTickCount64() - flipStart) / FLIP_MS);
+                float e = 1 - (1 - t) * (1 - t) * (1 - t);
+                p = on ? e : 1 - e;
+                glass = sinf(t * 3.14159265f);
+            }
+            D2D1_RECT_F tr = D2D1::RectF(sx, sy, sx + sw, sy + sh);
+            Pill(tr, g_pal.dark ? Rgb(0xFFFFFF, 0.16f) : Rgb(0x000000, 0.12f));
+            Pill(tr, WithAlpha(g_pal.accent, g_pal.accent.a * p));
+            float kx = sx + in + (sw - in * 2 - kw) * p, grow = 3 * glass;
+            D2D1_RECT_F k = D2D1::RectF(kx - grow, sy + in - grow, kx + kw + grow, sy + in + kh + grow);
+            Pill(D2D1::RectF(k.left - 0.5f, k.top + 0.5f, k.right + 0.5f, k.bottom + 1.5f), Rgb(0x000000, 0.14f));
+            Pill(k, Rgb(0xFFFFFF, 1 - 0.45f * glass));
+            if (glass > 0) Stroke(k, Rgb(0xFFFFFF, 0.9f * glass), (k.bottom - k.top) / 2, 1);
             row.ctlRect = D2D1::RectF(sx, sy, sx + sw, sy + sh);
         } else if (row.type == C_SEG) {
-            float segW = 72, totW = segW * row.options.size(), sx = ctlR - totW, sy = y + (rh - 6 - 28) / 2;
-            Fill(D2D1::RectF(sx, sy, sx + totW, sy + 28), g_pal.hover, 8);
+            float segW = SegW(row), totW = segW * row.options.size(), sx = ctlR - totW, sy = y + (rh - 6 - 28) / 2;
+            Pill(D2D1::RectF(sx, sy, sx + totW, sy + 28), g_pal.hover);
             int cur = row.get();
             for (int o = 0; o < (int)row.options.size(); o++) {
                 D2D1_RECT_F sr = D2D1::RectF(sx + o * segW, sy, sx + (o + 1) * segW, sy + 28);
-                if (o == cur) Fill(D2D1::RectF(sr.left + 2, sr.top + 2, sr.right - 2, sr.bottom - 2), g_pal.panelStrong, 7);
+                if (o == cur) Pill(D2D1::RectF(sr.left + 2, sr.top + 2, sr.right - 2, sr.bottom - 2), g_pal.panelStrong);
                 Text(row.options[o], sr, g_pal.text, 12, o == cur ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             row.ctlRect = D2D1::RectF(sx, sy, sx + totW, sy + 28);
@@ -309,11 +382,11 @@ void SettingsWin::OnPaint() {
             row.ctlRect = D2D1::RectF(sx, sy - 12, sx + sw, sy + 12);
         } else if (row.type == C_CHOICE) {
             float cwid = 180, sx = ctlR - cwid, sy = y + (rh - 6 - 28) / 2;
-            Fill(D2D1::RectF(sx, sy, sx + cwid, sy + 28), g_pal.hover, 7);
+            Pill(D2D1::RectF(sx, sy, sx + cwid, sy + 28), g_pal.hover);
             int cur = row.get();
             std::wstring val = (cur >= 0 && cur < (int)row.options.size()) ? row.options[cur] : L"";
-            Text(val, D2D1::RectF(sx + 10, sy, sx + cwid - 24, sy + 28), g_pal.text, 12.5f);
-            Text(L"", D2D1::RectF(sx, sy, sx + cwid - 8, sy + 28), g_pal.textDim, 11, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, true);
+            Text(val, D2D1::RectF(sx + 14, sy, sx + cwid - 28, sy + 28), g_pal.text, 12.5f);
+            Text(L"", D2D1::RectF(sx, sy, sx + cwid - 12, sy + 28), g_pal.textDim, 11, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, true);
             row.ctlRect = D2D1::RectF(sx, sy, sx + cwid, sy + 28);
         } else if (row.type == C_COLOR) {
             const auto &sw8 = SwatchesOf(row);
@@ -332,17 +405,17 @@ void SettingsWin::OnPaint() {
             }
             row.ctlRect = D2D1::RectF(sx, sy, sx + totW, sy + sw);
         } else if (row.type == C_BUTTON) {
-            float bw = TextWidth(row.label, 13, DWRITE_FONT_WEIGHT_MEDIUM) + 32, sx = ctlR - bw, sy = y + (rh - 6 - 30) / 2;
-            Fill(D2D1::RectF(sx, sy, sx + bw, sy + 30), g_pal.hover, 8);
-            Text(row.label, D2D1::RectF(sx, sy, sx + bw, sy + 30), g_pal.text, 13, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
-            // the button's label already shows; hide the left label for buttons
-            Fill(D2D1::RectF(cx, y, cx + 200, y + rh - 6), g_pal.panel, 12);   // repaint over the left label area done above
+            float bw = ctlW, sx = ctlR - bw, sy = y + (rh - 6 - 30) / 2;
+            Pill(D2D1::RectF(sx, sy, sx + bw, sy + 30), g_pal.hover);
             Text(row.label, D2D1::RectF(sx, sy, sx + bw, sy + 30), g_pal.text, 13, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
             row.ctlRect = D2D1::RectF(sx, sy, sx + bw, sy + 30);
             row.rect = D2D1::RectF(cx, y, cx + 10, y + 10);   // left label not clickable
         }
         y += rh;
     }
+    // the window grew, or this page is shorter: don't stay scrolled past the end
+    maxScroll = std::max(0.f, y + scroll + 22 - h);
+    if (scroll > maxScroll) { scroll = maxScroll; Invalidate(); }
 }
 
 // Slider drag: the knob sticks to the nearest labelled stop and only moves on
@@ -375,7 +448,7 @@ void SettingsWin::EndSliderDrag() {
 
 void SettingsWin::OnMouse(UINT msg, float x, float y, WPARAM wp) {
     if (msg == WM_MOUSEWHEEL) {
-        scroll = std::max(0.f, scroll - GET_WHEEL_DELTA_WPARAM(wp) / 3.f);
+        scroll = std::max(0.f, std::min(maxScroll, scroll - GET_WHEEL_DELTA_WPARAM(wp) / 3.f));
         Invalidate();
         return;
     }
@@ -397,7 +470,7 @@ void SettingsWin::OnMouse(UINT msg, float x, float y, WPARAM wp) {
         D2D1_RECT_F c = row.ctlRect;
         bool in = x >= c.left - 4 && x <= c.right + 4 && y >= c.top - 6 && y <= c.bottom + 6;
         if (!in) continue;
-        if (row.type == C_SWITCH && up) { row.set(row.get() ? 0 : 1); Invalidate(); return; }
+        if (row.type == C_SWITCH && up) { row.set(row.get() ? 0 : 1); Flip(&row); return; }
         if (row.type == C_SEG && up) {
             int o = (int)((x - c.left) / ((c.right - c.left) / row.options.size()));
             o = std::max(0, std::min((int)row.options.size() - 1, o));
@@ -441,6 +514,12 @@ LRESULT SettingsWin::OnMessage(UINT m, WPARAM wp, LPARAM lp, bool &handled) {
     // Windows' own title bar: its close button hides Settings (it's reopened often
     // and keeps its state) instead of destroying the window under us
     if (m == WM_CLOSE) { Show(false); handled = true; return 0; }
+    if (m == WM_TIMER && wp == FLIP_TIMER) {
+        if (GetTickCount64() - flipStart >= FLIP_MS) { KillTimer(hwnd, FLIP_TIMER); flipRow = nullptr; }
+        Invalidate();
+        handled = true;
+        return 0;
+    }
     // capture taken away mid-drag (Alt+Tab, a popup): keep where the knob got to
     if (m == WM_CAPTURECHANGED && dragRow && (HWND)lp != hwnd) { EndSliderDrag(); handled = true; return 0; }
     if (m == WM_GETMINMAXINFO) {
@@ -519,22 +598,22 @@ void Dialog::OnPaint() {
         Circle(cx, cy, 18, g_pal.text, true);
         Text(L"Golden Gate", D2D1::RectF(0, 118, w, 148), g_pal.text, 20, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
         Text(L"macOS-style desktop for Windows 11", D2D1::RectF(0, 148, w, 170), g_pal.textDim, 12.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
-        Text(body, D2D1::RectF(24, 184, w - 24, h - 60), g_pal.textDim, 11.5f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER);
+        TextWrap(body, D2D1::RectF(28, 184, w - 28, h - 60), g_pal.textDim, 11.5f, true);
         float bw = 100, bx = (w - bw) / 2, by = h - 48;
-        Fill(D2D1::RectF(bx, by, bx + bw, by + 32), g_pal.accent, 8);
+        Pill(D2D1::RectF(bx, by, bx + bw, by + 32), g_pal.accent);
         Text(L"OK", D2D1::RectF(bx, by, bx + bw, by + 32), g_pal.accentText, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
         okR = D2D1::RectF(bx, by, bx + bw, by + 32);
         return;
     }
     Text(title, D2D1::RectF(24, y, w - 24, y + 30), g_pal.text, 16, DWRITE_FONT_WEIGHT_BOLD);
     y += 40;
-    Text(body, D2D1::RectF(24, y, w - 24, h - 70), g_pal.textDim, 13, DWRITE_FONT_WEIGHT_NORMAL);
+    TextWrap(body, D2D1::RectF(24, y, w - 24, h - 70), g_pal.textDim, 13);
     float bw = 110, by = h - 52;
-    cancelR = D2D1::RectF(w - bw * 2 - 32, by, w - bw - 24, by + 34);
+    cancelR = D2D1::RectF(w - bw * 2 - 30, by, w - bw - 30, by + 34);
     okR = D2D1::RectF(w - bw - 20, by, w - 20, by + 34);
-    Fill(cancelR, g_pal.hover, 8);
+    Pill(cancelR, g_pal.hover);
     Text(L"Cancel", cancelR, g_pal.text, 13, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
-    Fill(okR, g_pal.accent, 8);
+    Pill(okR, g_pal.accent);
     Text(ok, okR, g_pal.accentText, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 
@@ -554,7 +633,9 @@ static void OpenDialog(const std::wstring &title, const std::wstring &body, cons
     float sc = DpiScaleForMonitor(mon);
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfo(mon, &mi);
-    int w = (int)((about ? 380 : 420) * sc), h = (int)((about ? 300 : 210) * sc);
+    // tall enough for the whole text
+    float bodyH = TextHeight(body, about ? 11.5f : 13.f, about ? 380 - 56 : 420 - 48);
+    int w = (int)((about ? 380 : 420) * sc), h = (int)((about ? 184 + bodyH + 72 : std::max(170.f, 68 + bodyH + 78)) * sc);
     int cx = (mi.rcWork.left + mi.rcWork.right) / 2, cy = (mi.rcWork.top + mi.rcWork.bottom) / 2;
     RECT r = {cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2};
     d->Create(Surface::Glass, L"Golden Gate", WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, r, nullptr, true);
@@ -566,6 +647,6 @@ void ShowConfirm(const std::wstring &title, const std::wstring &body, const std:
     OpenDialog(title, body, okText, ok, false);
 }
 void ShowAbout() {
-    OpenDialog(L"About", L"Version 2.5.2\n\nA desktop layer that runs beside Windows. Nothing in Windows is patched.\n\nFree software under the GPL-3.0. Includes Bibata cursors and MacTahoe icons (GPL-3.0), code from KDE Plasma (GPL-2.0+) and the Inter font (OFL). Golden Gate is not affiliated with Apple.",
+    OpenDialog(L"About", L"Version 2.6.0\n\nA desktop layer that runs beside Windows. Nothing in Windows is patched.\n\nFree software under the GPL-3.0. Includes Bibata cursors and MacTahoe icons (GPL-3.0), code from KDE Plasma (GPL-2.0+) and the Inter font (OFL). Golden Gate is not affiliated with Apple.",
                L"OK", nullptr, true);
 }
