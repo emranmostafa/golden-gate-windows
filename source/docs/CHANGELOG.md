@@ -1,5 +1,44 @@
 # Changelog
 
+## v2.6.0 — Any monitor setup, pill shapes, panel size and shape
+- **Several monitors:** the panel and Dock are rebuilt whenever a monitor is plugged
+  in, unplugged, moved, rescaled or made the main one, when one wakes up late after
+  sign-in, and when Explorer restarts. Golden Gate never received Windows' messages
+  about this, so they stayed where the old monitors were.
+- **Panel and Dock no longer vanish on PCs with screen overlays:** see-through or
+  invisible windows that cover the screen (graphics-card, chat and recording tools)
+  counted as a full-screen app and hid both for good.
+- **The Dock stays on its monitor:** it no longer slides onto a monitor placed below
+  the main one, and its icons shrink when they wouldn't fit a small monitor.
+- **Full screen:** also recognised when another window of the same app has the focus,
+  and when an app is stretched over several monitors.
+- **One glass:** the panel, the Dock and Notification Center have the same colour,
+  which follows Opacity and Tint in Settings → Panel. The Dock was a fixed grey and
+  Notification Center had a colour of its own.
+- **Windows key:** opening Spotlight (and Start with Win+A) is more dependable: also
+  while Golden Gate is busy, and when another program takes the key and sends it again.
+- **Restart Golden Gate** in Settings → Windows and in the tray icon's menu.
+- **Panel size and shape** (Settings → Panel): height up to 56, a gap so it floats,
+  roundness from square to a full pill, spacing, text and icon size, and a reset.
+  The Dock has roundness, gap and spacing too. A round panel is see-through but not
+  blurred (see KNOWN_LIMITATIONS.md).
+- **Pill shapes:** highlights under the pointer, menu rows, buttons, Control Center
+  tiles and the Dock are pills. Switches are wide capsules with a sliding pill knob.
+- **The Dock has the same space around its icons on every side**, and the name tag no
+  longer covers the top of the icon.
+- **Panel icons are all the same size** and evenly spaced, with a true circle under
+  the pointer. The volume icon keeps its size at any level: unlit waves are faint.
+- **Control Center:** Bluetooth, sharing, Mission Control and Keep Awake are circles
+  of the same size as the bottom row and lined up with it, and everything you can
+  click lights up under the pointer.
+- **Icons:** Keep Awake in Control Center is a cup (it was the brightness sun). The
+  panel shows Wi-Fi, a cable or offline, whichever is true (it always showed a
+  cable), the volume icon follows the level and mute, and the battery shows its
+  charge. Control Center shows the real network and Bluetooth state. Settings pages
+  have their own icons.
+- **Settings:** the About box and confirmations show their whole text, long option
+  names fit their buttons, and pages stop scrolling at their end.
+
 ## v2.5.2 — Less rounded Notification Center
 - The glass panel, cards and buttons in Notification Center have only lightly
   rounded corners now.

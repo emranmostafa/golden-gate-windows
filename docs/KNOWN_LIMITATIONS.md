@@ -15,6 +15,11 @@ Honest list of what Golden Gate does **not** or **cannot** do, and why.
 ## Platform constraints
 - **Glass/acrylic & rounded corners** need Windows 11 (22H2+ for best results). On
   older builds the panels fall back to a tinted fill.
+- **A panel with round corners isn't blurred.** Windows' blurred glass only comes in
+  rectangles (or with its own small fixed rounding), so a round panel draws its own
+  see-through glass, as the Dock does. With Roundness at 0 it's blurred.
+- **Popups** (menus, Control Center, Spotlight, Settings) keep Windows 11's own corner
+  size for the same reason; what's inside them is pill-shaped.
 - **Display brightness** works only on panels exposing the WMI brightness interface
   (most laptops; many external monitors don't).
 - **Menu-bar app menus**: Windows apps don't universally expose macOS-style menu

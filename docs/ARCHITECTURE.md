@@ -14,7 +14,7 @@ Single native process `GoldenGate.exe`. No injection, no system-file changes.
 - One UI thread, a single-threaded Direct2D factory (`gfx.cpp`), a hidden
   message-only window (`GoldenGateMain`) owning app-wide timers and hooks
   (`main.cpp`).
-- Hooks: `WH_KEYBOARD_LL` (shortcuts/Spotlight), `SetWinEventHook`
+- Hooks: `WH_KEYBOARD_LL` (Windows key, Alt+Tab; on its own thread, renewed every 5 s), `SetWinEventHook`
   (`EVENT_SYSTEM_FOREGROUND`) to track the active app, clipboard listener.
 
 ## Rendering model (`gfx.cpp`, `Surface`)
@@ -61,7 +61,9 @@ INI at `%APPDATA%\GoldenGate\settings.ini`; a one-time backup of prior Windows
 settings beside it. Small registry helpers for theme/accent.
 
 ## Lifecycle & recovery
-Handles Explorer restart (`TaskbarCreated`), DPI changes, monitor changes,
+Handles Explorer restart (`TaskbarCreated`), DPI changes, monitor changes (a hidden
+top-level window listens, as `g_main` is message-only and gets no broadcasts; a
+once-a-second layout check catches the rest),
 sleep/resume, and theme changes; recovers surfaces and re-hides the taskbar if the
 user chose that. Clean exit leaves the user's chosen theme in place and only tears
 down Golden Gate's own UI.

@@ -16,7 +16,7 @@ DPI/multi-monitor placement. Perf: fixed-size window (P0) + throttled overlap sc
 **Phase 2 — Menu bar / Panel** ✅ (app menus 🟡)
 Panel with glass, clock (12/24h, date, seconds, centered), battery %, volume/wifi
 status, Control Center + Notification Center entry points, AppBar reservation,
-adjustable height. App-specific menus are a standard fallback (🟡).
+adjustable height, gap, roundness, spacing and text size. App-specific menus are a standard fallback (🟡).
 
 **Phase 3 — Liquid Glass engine** ✅ (presets done)
 Acrylic + Direct2D tint, light/dark, three presets (Clear/Balanced/Tinted),

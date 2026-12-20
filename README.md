@@ -26,7 +26,10 @@ programs.
   Wi-Fi/Bluetooth, brightness, volume, Focus, and power.
 - **Spotlight:** the search glyph (or the shortcut) to launch apps and search.
 - **Settings → Panel:** choose a **Glass style** (Clear / Balanced / Tinted) and
-  fine-tune **Opacity** and **Tint**; set panel height and clock options.
+  fine-tune **Opacity** and **Tint**; set the panel's
+  height, gap, roundness, spacing and text size, and the clock options.
+- **Settings → Windows → Restart Golden Gate** if the panel or Dock isn't showing
+  properly.
 - **Settings → Dock:** icon size, magnification, and hiding (Off / Intellihide /
   Auto-hide).
 

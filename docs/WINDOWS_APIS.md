@@ -17,6 +17,8 @@ injection, no system-file changes.
 | Brightness | WMI (`WmiMonitorBrightness` / `…Methods`) | laptop backlight |
 | Input | `WH_KEYBOARD_LL`, `RegisterHotKey`, `SendInput`/media keys | shortcuts, Spotlight, Now Playing |
 | Events | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` | active-app tracking |
+| Network, Bluetooth | `GetAdaptersAddresses`, `BluetoothFindFirstRadio` | real state of the panel and Control Center icons |
+| Monitors | `WM_DISPLAYCHANGE` on a hidden top-level window, `EnumDisplayMonitors` | rebuild the panel and Dock when monitors change |
 | Power/session | `LockWorkStation`, `SetSuspendState`, `shutdown.exe`, `SetThreadExecutionState` | Control Center power, Caffeine |
 | Notifications | `UserNotificationListener` (WinRT), `SetWinEventHook` + `SetWindowPos` | Notification Center list, banners at the top right |
 | Thumbnails | `DwmRegisterThumbnail` | Mission Control live previews |

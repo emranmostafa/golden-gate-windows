@@ -24,7 +24,8 @@ truth and avoid hardcoding new ones elsewhere.
 Real translucency via a DWM transient-window backdrop + an acrylic blur tint
 (`SetWindowCompositionAttribute`), with a Direct2D tint fill on top for contrast.
 The tint is **ABGR**: alpha = opacity, color = a neutral grey blended toward the
-accent by the tint amount (`PanelTint`).
+accent by the tint amount (`PanelTint`). The panel, the Dock and Notification Center
+share it (`GlassColor`, `GlassRim`).
 
 **Two independent controls**
 - **Opacity** (`panelGlass`, 0–100) → tint alpha `0x18…0xE0` (clearer → more solid).
@@ -46,13 +47,15 @@ Icon font **Segoe Fluent Icons**, falling back to Segoe MDL2 Assets. Text format
 are cached by (size, weight, align, icon); grayscale AA.
 
 ## Geometry & spacing
-- Corner radii: panels/cards ~14–20; Dock slab 20; sliders fully rounded.
-- **Panel:** height configurable 22–40 (default 26).
-- **Dock:** base icon 32–84 (default 52), magnified default 84; gap 6, padX 12,
-  padY 10; running-dot under active apps; window height = maxIcon + 30 to allow
+- Corner radii: highlights, buttons, tiles, switches and the Dock are pills (half their
+  height, `Surface::Pill`); cards 16–18.
+- **Panel:** height 22–56 (default 26), gap 0–20 (0), roundness 0–100% (0), spacing
+  8–32 (16), text size 80–140%.
+- **Dock:** base icon 32–84 (default 52), magnified default 84; gap 6,
+  padding 12 on every side; running-dot under active apps; window height = maxIcon + 43 to allow
   magnified spill above the slab.
-- **Notification Center:** 344-wide column on full-height glass; corner radii 12
-  (panel), 8 (cards) and 6 (buttons).
+- **Notification Center:** 344-wide column on full-height glass; corner radii 18
+  (panel) and 16 (cards); buttons are pills.
 - **Control Center:** 326-wide grid of frosted cards; 16 px gutters, 10 px gaps.
 
 ## Motion
