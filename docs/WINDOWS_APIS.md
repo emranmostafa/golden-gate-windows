@@ -8,9 +8,9 @@ injection, no system-file changes.
 | Area | API | Used for |
 |------|-----|----------|
 | Rendering | Direct2D, DirectWrite, WIC | all custom UI, text, image/icon decode |
-| Window effects | DWM (`DwmSetWindowAttribute`, `DwmExtendFrameIntoClientArea`) | rounded corners, dark mode, system backdrop, border color |
+| Window effects | DWM (`DwmSetWindowAttribute`, `DwmExtendFrameIntoClientArea`) | rounded corners (ours, and other apps' with Window corners), dark mode, system backdrop, border color |
 | Glass | `SetWindowCompositionAttribute` (acrylic) | custom-tinted blur behind panels |
-| Space reservation | Shell AppBar (`SHAppBarMessage`) | menu bar + Dock strip, taskbar state |
+| Space reservation | Shell AppBar (`SHAppBarMessage`) | menu bar + Dock strip, gap around maximized windows, taskbar state |
 | Window/app enumeration | `EnumWindows`, `GetWindow*`, `DwmGetWindowAttribute(CLOAKED)` | Dock running apps, overlap/intellihide, switcher |
 | App list & icons | `shell:AppsFolder` (IShellFolder), `IShellItemImageFactory`, `WM_GETICON`/`GCLP_HICON` | Dock, Launchpad, Spotlight icons |
 | Audio | Core Audio (`IAudioEndpointVolume`) | real system volume/mute |

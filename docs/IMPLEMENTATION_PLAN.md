@@ -41,7 +41,7 @@ window controls, NSIS packaging, startup, Explorer-restart recovery, `--restore`
 | Dock | ✅ | perf P0/P1 landed; P2 (DirectComposition) ⬜ gated on profiling |
 | Menu bar / Panel | ✅ | app menus 🟡 fallback |
 | Control Center | ✅ | macOS card grid; brightness needs WMI-capable display |
-| Notification Center | ✅ | macOS-style column at the right edge; lists and clears Windows' notifications; banners at the top right |
+| Notification Center | ✅ | macOS-style column, centred under the panel; lists and clears Windows' notifications; banners at the top right |
 | Mission Control | ✅ | live thumbnails |
 | Launchpad | ✅ | |
 | Spotlight | ✅ | file-content search 🟡 |
@@ -50,7 +50,8 @@ window controls, NSIS packaging, startup, Explorer-restart recovery, `--restore`
 | Settings app | ✅ | import/export ⬜ |
 | Reversibility / `--restore` | ✅ | |
 | Reduced-motion / anim-speed | ⬜ | planned |
-| Window chrome of other apps | ⛔ | out of scope (no injection) |
+| Window corners of other apps | ✅ | Default/Square/Small/Round through DWM's documented corner preference; maximized windows are square in Windows, so they fill the work area as normal windows instead (optional) |
+| Other window chrome of other apps | ⛔ | out of scope (no injection) |
 | File Explorer replacement | ⛔ | out of scope |
 
 ## Next engineering steps

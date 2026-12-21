@@ -1,5 +1,33 @@
 # Changelog
 
+## v2.6.1 — Solid colours, centred Notification Center, one gap, window corners
+- **Solid colours:** Glass style (Settings → Panel) has a fourth choice, Solid, with
+  a colour for the panel, the Dock and Notification Center: grey, your accent or one
+  of six colours, kept dark enough (light enough in light mode) for the text.
+- **Notification Center** drops down from under the panel in the middle of the
+  screen, and its glass is only as tall as what's on it; it scrolls when that's more
+  than the screen has room for. Notifications from several apps are one stack
+  until you click it; **Show less** folds them back. Notification Settings is a cog
+  beside Clear all, and its **Roundness** is in Settings → Panel (0 to 24 px).
+- **One gap for everything:** a single Gap (0 to 24 px, on the Panel and Dock pages)
+  sets the panel's distance from the screen edges and the Dock's from the bottom.
+  With **Gap around windows** on (Settings → Windows), maximized windows keep the
+  same gap from the screen edges, from the panel and from the Dock, so the space
+  matches all around (before, the panel's and the window's gaps added up under the
+  panel). Your old panel or window gap carries over. Changing the gap resizes your
+  maximized windows once; before, they jumped several times while every reserved
+  strip was taken away and put back.
+- **Window corners** (Settings → Windows): Default, Square, Small or Round for other
+  apps' windows, through Windows' own corner setting; put back when you choose
+  Default or quit. Windows always draws maximized windows square, so with Small or
+  Round, **Keep maximized windows round** has a window you maximize fill the same
+  space as a normal window instead; maximize it again to go back to its size from
+  before. Choosing Default or Square, turning it off or quitting maximizes those
+  windows again. Apps running as administrator can't be changed by Golden Gate.
+- Every **Gap** and **Spacing** slider moves in steps of 2 px; the panel's and the
+  Dock's jumped between a few fixed values.
+- The **cog in Control Center** opens Golden Gate Settings (it opened Windows Settings).
+
 ## v2.6.0 — Any monitor setup, pill shapes, panel size and shape
 - **Several monitors:** the panel and Dock are rebuilt whenever a monitor is plugged
   in, unplugged, moved, rescaled or made the main one, when one wakes up late after

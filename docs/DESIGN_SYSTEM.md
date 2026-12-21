@@ -38,8 +38,12 @@ share it (`GlassColor`, `GlassRim`).
 | Clear | 20 | 0 |
 | Balanced (default) | 45 | 15 |
 | Tinted | 72 | 55 |
+| Solid | — | — |
 
 Presets just set the two sliders; users can fine-tune either independently.
+**Solid** is opaque: the chosen colour (`solidColor`: the theme grey, the accent or
+a preset) blended 45% into dark grey, or 30% into light grey, so the text keeps its
+contrast. Moving either slider goes back to glass.
 
 ## Typography
 UI font **Inter** when installed, else **Segoe UI Variable Text**, else Segoe UI.
@@ -49,13 +53,17 @@ are cached by (size, weight, align, icon); grayscale AA.
 ## Geometry & spacing
 - Corner radii: highlights, buttons, tiles, switches and the Dock are pills (half their
   height, `Surface::Pill`); cards 16–18.
-- **Panel:** height 22–56 (default 26), gap 0–20 (0), roundness 0–100% (0), spacing
+- **Gap:** one value, 0–24 in steps of 2 (default 6), for the panel's distance from the
+  screen edges, the Dock's from the bottom and, with Gap around windows, maximized
+  windows' distance from the edges, the panel and the Dock.
+- **Panel:** height 22–56 (default 26), roundness 0–100% (0), spacing
   8–32 (16), text size 80–140%.
-- **Dock:** base icon 32–84 (default 52), magnified default 84; gap 6,
+- **Dock:** base icon 32–84 (default 52), magnified default 84;
   padding 12 on every side; running-dot under active apps; window height = maxIcon + 43 to allow
   magnified spill above the slab.
-- **Notification Center:** 344-wide column on full-height glass; corner radii 18
-  (panel) and 16 (cards); buttons are pills.
+- **Notification Center:** 344-wide column, centred under the panel, on glass as tall as its cards; corner radius from Settings
+  (`ncRound`, default 18; cards 2 less); buttons are pills. Several apps' notifications
+  form one stack until opened.
 - **Control Center:** 326-wide grid of frosted cards; 16 px gutters, 10 px gaps.
 
 ## Motion
