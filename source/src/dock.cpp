@@ -64,6 +64,7 @@ struct Dock : Surface {
     void Activate(int i, bool rightClick);
     void Downloads();
     float x_of(int i);
+    int MenuBottom(const RECT &a);
     float x_of_downloads();
     void PositionWindow();
     int SlabPx() { return (int)((base + padY * 2 + 1) * scale + 0.5f); }   // the visible bar; the window is taller
@@ -257,7 +258,15 @@ void Dock::Rebuild() {
     HWND gs = SettingsHwnd();
     if (gs) {
         static IWICBitmapSource *ggIcon = nullptr;
-        if (!ggIcon) ggIcon = LoadWicFile(JoinPath(g_dir, L"assets\\GoldenGate.png"));
+        if (!ggIcon) {
+            // the app's own icon, built into GoldenGate.exe (an installed copy has no
+            // assets folder; the PNG next to a development build is the fallback)
+            if (HICON hi = (HICON)LoadImageW(g_inst, MAKEINTRESOURCEW(1), IMAGE_ICON, 256, 256, LR_DEFAULTCOLOR)) {
+                ggIcon = WicFromHIcon(hi);
+                DestroyIcon(hi);
+            }
+            if (!ggIcon) ggIcon = LoadWicFile(JoinPath(g_dir, L"assets\\GoldenGate.png"));
+        }
         DockItem it;
         it.id = L"::ggsettings";
         it.label = L"Golden Gate";
@@ -584,8 +593,8 @@ void Dock::OnPaint() {
                                          : g_set.dockDotColor == 1 ? g_pal.accent : Rgb(g_set.dockDotColor), true);
         x += s + gap;
     }
-    // name tag above the hovered item
-    if (hot >= 0 && hot < (int)items.size() && hoverX >= 0) {
+    // name tag above the hovered item (not while a menu or the window previews sit there)
+    if (hot >= 0 && hot < (int)items.size() && hoverX >= 0 && !PopupMenuOpen() && !WindowPreviewsOpen()) {
         auto &it = items[hot];
         float cx = 0, acc = left + padX;
         for (int i = 0; i <= hot; i++) { if (items[i].separatorBefore) acc += 10; if (i == hot) cx = acc + items[i].curSize / 2; acc += items[i].curSize + gap; }
@@ -678,7 +687,17 @@ void Dock::EndDrag(bool commit) {
 void Dock::Activate(int i, bool rightClick) {
     if (i < 0 || i >= (int)items.size()) return;
     auto &it = items[i];
-    if (it.id == L"::ggsettings") { SettingsOpen(); return; }
+    if (it.id == L"::ggsettings") {
+        if (!rightClick) { SettingsOpen(); return; }
+        HWND w = it.windows.empty() ? nullptr : it.windows[0];
+        std::vector<MenuItem> m;
+        m.push_back({L"Show", L"", []() { SettingsOpen(); }});
+        m.push_back(MenuItem::Sep());
+        m.push_back({L"Close", L"", [w]() { if (IsWindow(w)) PostMessageW(w, WM_CLOSE, 0, 0); }});   // as its own close button
+        RECT a; GetWindowRect(hwnd, &a);
+        PopupMenuAbove(m, a.left + (int)(x_of(i) * scale), MenuBottom(a), hwnd);
+        return;
+    }
     if (it.id == L"::downloads") {
         if (!rightClick) { Downloads(); return; }
         // macOS-style stack options
@@ -693,7 +712,7 @@ void Dock::Activate(int i, bool rightClick) {
         m.push_back(MenuItem::Sep());
         m.push_back({L"Open Downloads", L"", []() { ShellOpen(KnownFolder(FOLDERID_Downloads)); }});
         RECT a; GetWindowRect(hwnd, &a);
-        PopupMenu(m, a.left + (int)(x_of(i) * scale), a.top, hwnd);
+        PopupMenuAbove(m, a.left + (int)(x_of(i) * scale), MenuBottom(a), hwnd);
         return;
     }
     if (it.id == L"::trash") {
@@ -707,7 +726,7 @@ void Dock::Activate(int i, bool rightClick) {
                     }); }},
             };
             RECT a; GetWindowRect(hwnd, &a);
-            PopupMenu(m, a.left + (int)(x_of(i) * scale), a.top, hwnd);
+            PopupMenuAbove(m, a.left + (int)(x_of(i) * scale), MenuBottom(a), hwnd);
         } else ShellOpen(L"shell:RecycleBinFolder");
         return;
     }
@@ -736,7 +755,7 @@ void Dock::Activate(int i, bool rightClick) {
         }
         m.push_back(keep);
         m.push_back({L"Open", L"", [id]() { LaunchApp(id); }});
-        PopupMenu(m, a.left + (int)(x_of(i) * scale), a.top, hwnd);
+        PopupMenuAbove(m, a.left + (int)(x_of(i) * scale), MenuBottom(a), hwnd);
         return;
     }
     // left click: focus if running (cycle windows), else launch with a bounce
@@ -750,6 +769,12 @@ void Dock::Activate(int i, bool rightClick) {
         LaunchApp(it.id);
         it.bounce = 0.001f;
     }
+}
+
+// the Dock's menus open just above the slab, like the window previews
+int Dock::MenuBottom(const RECT &a) {
+    float slabTop = H() - ((float)base + padY * 2);
+    return a.top + (int)((slabTop - 8) * scale);
 }
 
 float Dock::x_of(int i) {

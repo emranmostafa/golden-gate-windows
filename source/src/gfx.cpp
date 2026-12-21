@@ -296,7 +296,8 @@ void Surface::Show(bool show, bool activate) {
     if (!hwnd) return;
     if (show) {
         if (kind == Layered) Render();
-        ShowWindow(hwnd, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+        // a minimised window stays minimised when shown: restore it
+        ShowWindow(hwnd, IsIconic(hwnd) ? (activate ? SW_RESTORE : SW_SHOWNOACTIVATE) : activate ? SW_SHOW : SW_SHOWNOACTIVATE);
         if (activate) SetForegroundWindow(hwnd);
     } else {
         ShowWindow(hwnd, SW_HIDE);

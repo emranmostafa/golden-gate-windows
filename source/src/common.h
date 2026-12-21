@@ -300,6 +300,7 @@ struct MenuItem {
     static MenuItem Sep() { MenuItem m; m.separator = true; return m; }
 };
 void PopupMenu(std::vector<MenuItem> items, int x, int y, HWND owner = nullptr, float minWidth = 0);
+void PopupMenuAbove(std::vector<MenuItem> items, int cx, int bottom, HWND owner = nullptr);   // centred on cx, ending at bottom (the Dock's menus)
 // Windows' own right-click menu for an app (Open, Run as administrator, Open file
 // location, Uninstall...); `before` runs just before the chosen command
 std::vector<MenuItem> AppShellMenu(const std::wstring &id, std::function<void()> before = nullptr);

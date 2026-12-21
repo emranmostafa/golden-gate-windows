@@ -557,7 +557,14 @@ LRESULT SettingsWin::OnMessage(UINT m, WPARAM wp, LPARAM lp, bool &handled) {
 }
 
 void SettingsOpen() {
-    if (g_settings) { g_settings->Show(true, true); SetForegroundWindow(g_settings->hwnd); return; }
+    if (g_settings) {
+        // already open, maybe minimised: showing a minimised window leaves it minimised
+        // (restore also brings back a maximised one maximised)
+        if (IsIconic(g_settings->hwnd)) ShowWindow(g_settings->hwnd, SW_RESTORE);
+        else g_settings->Show(true, false);
+        ActivateWindow(g_settings->hwnd);   // brings it to the front
+        return;
+    }
     g_settings = new SettingsWin();
     HMONITOR mon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     float sc = DpiScaleForMonitor(mon);
@@ -671,6 +678,6 @@ void ShowConfirm(const std::wstring &title, const std::wstring &body, const std:
     OpenDialog(title, body, okText, ok, false);
 }
 void ShowAbout() {
-    OpenDialog(L"About", L"Version 2.6.1\n\nA desktop layer that runs beside Windows. Nothing in Windows is patched.\n\nFree software under the GPL-3.0. Includes Bibata cursors and MacTahoe icons (GPL-3.0), code from KDE Plasma (GPL-2.0+) and the Inter font (OFL). Golden Gate is not affiliated with Apple.",
+    OpenDialog(L"About", L"Version 2.6.2\n\nA desktop layer that runs beside Windows. Nothing in Windows is patched.\n\nFree software under the GPL-3.0. Includes Bibata cursors and MacTahoe icons (GPL-3.0), code from KDE Plasma (GPL-2.0+) and the Inter font (OFL). Golden Gate is not affiliated with Apple.",
                L"OK", nullptr, true);
 }

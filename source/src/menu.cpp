@@ -45,9 +45,10 @@ struct MenuWin : Surface {
     }
     float pendingH = 0;
 
-    void OpenAt(int x, int y, HWND owner) {
+    void OpenAt(int x, int y, HWND owner, bool above = false) {
         float sc = DpiScaleForMonitor(MonitorFromPoint(POINT{x, y}, MONITOR_DEFAULTTONEAREST));
         int pw = (int)(w * sc + 0.5f), ph = (int)(pendingH * sc + 0.5f);
+        if (above) { x -= pw / 2; y -= ph; }   // x, y: the middle of its bottom edge
         MONITORINFO mi = {sizeof(mi)};
         GetMonitorInfo(MonitorFromPoint(POINT{x, y}, MONITOR_DEFAULTTONEAREST), &mi);
         if (x + pw > mi.rcWork.right) x = (parent ? parent->ScreenLeft() - pw : mi.rcWork.right - pw);
@@ -171,12 +172,20 @@ void ClosePopupMenus() {
     if (g_mouseHook) { UnhookWindowsHookEx(g_mouseHook); g_mouseHook = nullptr; }
 }
 
-void PopupMenu(std::vector<MenuItem> items, int x, int y, HWND owner, float minWidth) {
+static void OpenMenu(std::vector<MenuItem> items, int x, int y, HWND owner, float minWidth, bool above) {
     ClosePopupMenus();
     if (items.empty()) return;
     g_root = new MenuWin();
     g_root->Build(std::move(items), minWidth);
-    g_root->OpenAt(x, y, owner);
+    g_root->OpenAt(x, y, owner, above);
     g_open.push_back(g_root);
     g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, MouseHook, g_inst, 0);
+}
+
+void PopupMenu(std::vector<MenuItem> items, int x, int y, HWND owner, float minWidth) {
+    OpenMenu(std::move(items), x, y, owner, minWidth, false);
+}
+
+void PopupMenuAbove(std::vector<MenuItem> items, int cx, int bottom, HWND owner) {
+    OpenMenu(std::move(items), cx, bottom, owner, 0, true);
 }
