@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.6.2 — Settings from the Dock
+- **Settings comes back when minimized:** opening it again (its Dock icon, the cog
+  in Control Center, the menu) only showed the window, which Windows leaves
+  minimized; it is now restored, maximized again if it was, and brought to the front.
+- **Golden Gate's Dock icon** shows the app icon (it showed a "G": the picture was
+  looked for in a folder the installer doesn't create; it now comes from
+  GoldenGate.exe itself). Right-click it for **Show** and **Close**.
+- **Dock menus** (right-click on an app, Downloads or Trash) open above the Dock,
+  centred on the icon, instead of over the icons; the name label hides meanwhile.
+
 ## v2.6.1 — Solid colours, centred Notification Center, one gap, window corners
 - **Solid colours:** Glass style (Settings → Panel) has a fourth choice, Solid, with
   a colour for the panel, the Dock and Notification Center: grey, your accent or one
