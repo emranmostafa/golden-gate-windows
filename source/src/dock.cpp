@@ -777,18 +777,19 @@ float Dock::x_of_downloads() {
 // --------------------------------------------------- appbar reservation ---
 // Reserve the bottom strip only when the Dock never hides; with intellihide or
 // auto-hide the Dock floats so maximized windows get the full height.
-static void ReserveDock(Dock *d, bool add) {
+static void ReserveDock(Dock *d, bool add, bool fresh = true) {
     APPBARDATA abd = {sizeof(abd)};
     abd.hWnd = d->hwnd;
     abd.uCallbackMessage = WM_GG_TRAY;
     if (!add) { SHAppBarMessage(ABM_REMOVE, &abd); return; }
     if (g_set.dockHide != 0) return;
-    SHAppBarMessage(ABM_NEW, &abd);
+    if (fresh) SHAppBarMessage(ABM_NEW, &abd);
     MONITORINFO mi = {sizeof(mi)};
     if (!GetMonitorInfo(d->home, &mi)) return;
     abd.uEdge = ABE_BOTTOM;
     abd.rc = mi.rcMonitor;
-    int gaps = (int)(2 * g_set.dockGap * d->scale);
+    // gap below the Dock, and above it unless the window gap gives that (see PlaceBar)
+    int gaps = (int)((g_set.windowGap > 0 ? 1 : 2) * g_set.dockGap * d->scale);
     abd.rc.top = abd.rc.bottom - d->SlabPx() - gaps;
     SHAppBarMessage(ABM_QUERYPOS, &abd);
     abd.rc.top = abd.rc.bottom - d->SlabPx() - gaps;
@@ -817,6 +818,7 @@ void DockStart() {
     if (!g_dockFsHidden) g_dock->Show(true, false);
     SetWindowPos(g_dock->hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     ReserveDock(g_dock, true);
+    WindowGapsApply();   // after the Dock, so it stacks inside it
     g_dock->intelliTimer = SetTimer(nullptr, 0, 30, DockIntelliTimer);
 }
 
@@ -831,6 +833,14 @@ void DockStop() {
 }
 
 void DockRetint() { if (g_dock) g_dock->Invalidate(); }
+
+// the gap changed: move the Dock and resize its reserved strip in place (a restart
+// removes and adds the strip, and every maximized window resizes twice)
+void DockRelayout() {
+    if (!g_dock) return;
+    g_dock->Rebuild();
+    ReserveDock(g_dock, true, false);
+}
 
 void DockRefresh() {
     if (g_dock) g_dock->Rebuild();

@@ -1,5 +1,6 @@
-// Clicking the clock opens this: Notification Center, like macOS. A frosted glass
-// panel slides in from the right edge of that monitor, with the cards on it: Windows'
+// Clicking the clock opens this: Notification Center. A sheet of glass drops down from
+// under the panel, in the middle of that monitor and as tall as what's on it (it
+// scrolls once that's more than the screen has room for), with the cards on it: Windows'
 // own notifications first (newest on top, stacked per app), then the widgets: today's
 // date, an analog clock and the month.
 //
@@ -9,10 +10,12 @@
 #include "common.h"
 
 static const float COL = 344, PAD = 14;                // the column of cards, and the glass around it
-static const float GAP_R = 8, SHADOW = 24;             // glass to the screen edge; room for its shadow
-static const float SPILL = SHADOW + PAD, EDGE = PAD + GAP_R, TOP = 8;
+static const float SHADOW = 24;                        // room for its shadow
+static const float SPILL = SHADOW + PAD, TOP = 8;
 static const float CGAP = 12;                          // between cards
-static const float R_PANEL = 18, R_CARD = 16;   // corners; buttons are pills
+// corners, from Settings; buttons are pills
+static float R_PANEL() { return (float)g_set.ncRound; }
+static float R_CARD() { return std::max(0.f, g_set.ncRound - 2.f); }
 static const unsigned RED_L = 0xFF3B30, RED_D = 0xFF453A, ORANGE = 0xFF9500;   // calendar red, second hand
 
 static const wchar_t *MONTHS[] = {L"January", L"February", L"March", L"April", L"May", L"June",
@@ -21,13 +24,14 @@ static const wchar_t *DAYS[] = {L"Sunday", L"Monday", L"Tuesday", L"Wednesday", 
 
 struct NotifCenter : Surface {
     enum { T_ANIM = 1, T_TICK = 2 };
-    enum Act { A_OPEN, A_EXPAND, A_COLLAPSE, A_CLEAR, A_CLEARALL, A_PREV, A_NEXT, A_TODAY, A_SETTINGS, A_ACCESS };
+    enum Act { A_OPEN, A_EXPAND, A_COLLAPSE, A_CLEAR, A_CLEARALL, A_PREV, A_NEXT, A_TODAY, A_SETTINGS, A_ACCESS, A_EXPANDALL, A_COLLAPSEALL };
     struct Hit { D2D1_RECT_F r; Act act; int group, note; };
     struct Group { std::wstring key; std::vector<NoteInfo> notes; };
 
     int month = 0, year = 0;         // month shown in the calendar widget
     std::vector<Group> groups;
     std::set<std::wstring> expanded; // app stacks opened out
+    bool allOpen = false;            // several apps' notifications: one stack until it's opened
     std::set<UINT32> removed;        // cleared here, until Windows' list agrees
     int access = NoteList::Allowed;
     bool loaded = false, fetching = false, demo = false;
@@ -37,7 +41,7 @@ struct NotifCenter : Surface {
     // slide
     bool opening = false, closing = false, waiting = false;
     ULONGLONG t0 = 0;
-    float slide = 1;                 // 0 in place, 1 fully off to the right
+    float slide = 1;                 // 0 in place, 1 fully up behind the panel
     int ticks = 0;
     // blurred backdrop
     std::vector<DWORD> back;
@@ -61,9 +65,13 @@ struct NotifCenter : Surface {
     void OnKey(UINT vk) override { if (vk == VK_ESCAPE) Close(); }
     LRESULT OnMessage(UINT msg, WPARAM wp, LPARAM lp, bool &handled) override;
 
-    float PanelH() { return H() - TOP - GAP_R; }   // full height, whatever is on it
+    // as tall as the cards, up to the room there is (the window reaches the bottom of
+    // the screen; below the glass it's clear, and clicks there go through)
+    float Room() { return H() - TOP - SHADOW; }
+    float PanelH() { return contentH > 0 ? std::min(Room(), contentH + PAD * 2) : Room(); }
     float MaxScroll() { return std::max(0.f, contentH + PAD * 2 - PanelH()); }
-    D2D1_RECT_F PanelRect(float x) { return D2D1::RectF(x - PAD, TOP, x + COL + PAD, TOP + PanelH()); }
+    float Drop() { return -slide * (PanelH() + TOP + SHADOW); }   // how far up it still is
+    D2D1_RECT_F PanelRect() { float y = TOP + Drop(); return D2D1::RectF(SPILL - PAD, y, SPILL + COL + PAD, y + PanelH()); }
     void Panel(D2D1_RECT_F r);
     void Card(D2D1_RECT_F r, float rad);
     float NoteHeight(const NoteInfo &n);
@@ -213,7 +221,7 @@ void NotifCenter::Capture(RECT r) {
 // the sheet of glass behind everything: the blurred app behind it under the same
 // tint as the panel and the Dock. A bright rim, a thin dark outline and a shadow set it off from any app.
 void NotifCenter::Panel(D2D1_RECT_F r) {
-    const float rad = R_PANEL;
+    const float rad = R_PANEL();
     for (int i = 10; i >= 1; i--) {
         float e = i * 2.0f;
         Fill(D2D1::RectF(r.left - e, r.top - e + 4, r.right + e, r.bottom + e + 4), Rgb(0x000000, 0.0055f * (11 - i)), rad + e);
@@ -257,9 +265,9 @@ float NotifCenter::NoteHeight(const NoteInfo &n) {
 }
 
 void NotifCenter::NoteCard(const NoteInfo &n, D2D1_RECT_F r, int g, int i, Act act) {
-    Card(r, R_CARD);
+    Card(r, R_CARD());
     bool hot = hotGroup == g && hotNote == i;
-    if (hot) Fill(r, Rgb(0xFFFFFF, g_pal.dark ? 0.05f : 0.25f), R_CARD);
+    if (hot) Fill(r, Rgb(0xFFFFFF, g_pal.dark ? 0.05f : 0.25f), R_CARD());
     D2D1_RECT_F ic = D2D1::RectF(r.left + NP, r.top + NP, r.left + NP + NICON, r.top + NP + NICON);
     IWICBitmapSource *icon = n.aumid.empty() ? nullptr : AppIcon(n.aumid, 128, false);
     if (icon) {
@@ -295,11 +303,29 @@ void NotifCenter::Pill(D2D1_RECT_F r, const std::wstring &text, Act act, int g, 
 
 float NotifCenter::DrawNotes(float x, float y) {
     float r = x + COL;
+    if (!loaded) return y;
+    // the header: Show less (when the stack is open), Notification Settings, Clear all
+    Text(L"Notification Center", D2D1::RectF(x + 4, y, r - 150, y + 26), g_pal.text, 15, DWRITE_FONT_WEIGHT_BOLD);
+    float bx = r;
+    if (!groups.empty()) { Pill(D2D1::RectF(bx - 26, y, bx, y + 26), L"\xE711", A_CLEARALL, -1, true); bx -= 26 + 8; }
+    Pill(D2D1::RectF(bx - 26, y, bx, y + 26), L"\xE713", A_SETTINGS, -1, true);
+    bx -= 26 + 8;
+    if (allOpen && groups.size() > 1) Pill(D2D1::RectF(bx - 84, y, bx, y + 26), L"Show less", A_COLLAPSEALL, -1);
+    y += 26 + 10;
+    // the edges of the cards beneath a stack's top card
+    auto edges = [&](float top, float h, int under) {
+        for (int k = under; k >= 1; k--) {
+            // only the strip below the card above it: it would show through the glass
+            float in = 10.f * k, off = 7.f * k;
+            rt->PushAxisAlignedClip(D2D1::RectF(x - SPILL, top + h + off - 7, r + SPILL, top + h + 40), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            Card(D2D1::RectF(x + in, top + off + h - 40, r - in, top + off + h), R_CARD());
+            rt->PopAxisAlignedClip();
+        }
+    };
     if (groups.empty()) {
-        if (!loaded) return y;
         if (access != NoteList::Allowed) {   // Windows is set to not let apps read them
             D2D1_RECT_F c = D2D1::RectF(x, y, r, y + 60);
-            Card(c, R_CARD);
+            Card(c, R_CARD());
             Text(L"Show your notifications here", D2D1::RectF(x + 16, y + 11, r - 16, y + 30), g_pal.text, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             Text(L"Allow notification access in Windows Settings", D2D1::RectF(x + 16, y + 29, r - 16, y + 48), g_pal.textDim, 12);
             hits.push_back({c, A_ACCESS, -1, -1});
@@ -309,9 +335,15 @@ float NotifCenter::DrawNotes(float x, float y) {
              DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_ALIGNMENT_CENTER);
         return y + 34 + CGAP;
     }
-    Text(L"Notification Center", D2D1::RectF(x + 4, y, r - 40, y + 26), g_pal.text, 15, DWRITE_FONT_WEIGHT_BOLD);
-    Pill(D2D1::RectF(r - 26, y, r, y + 26), L"\xE711", A_CLEARALL, -1, true);
-    y += 26 + 10;
+    if (groups.size() > 1 && !allOpen) {   // several apps: the newest on top of one stack
+        size_t total = 0;
+        for (auto &gr : groups) total += gr.notes.size();
+        float h = NoteHeight(groups[0].notes[0]);
+        int under = (int)std::min<size_t>(total - 1, 2);
+        edges(y, h, under);
+        NoteCard(groups[0].notes[0], D2D1::RectF(x, y, r, y + h), -2, -1, A_EXPANDALL);   // its x clears them all
+        return y + h + under * 7 + CGAP;
+    }
     for (int g = 0; g < (int)groups.size(); g++) {
         auto &n = groups[g].notes;
         if (n.size() > 1 && expanded.count(groups[g].key)) {
@@ -328,14 +360,8 @@ float NotifCenter::DrawNotes(float x, float y) {
             continue;
         }
         float h = NoteHeight(n[0]);
-        int under = std::min((int)n.size() - 1, 2);   // edges of the cards beneath
-        for (int k = under; k >= 1; k--) {
-            // only the strip below the card above it: it would show through the glass
-            float in = 10.f * k, off = 7.f * k;
-            rt->PushAxisAlignedClip(D2D1::RectF(x - SPILL, y + h + off - 7, r + EDGE, y + h + 40), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            Card(D2D1::RectF(x + in, y + off + h - 40, r - in, y + off + h), R_CARD);
-            rt->PopAxisAlignedClip();
-        }
+        int under = std::min((int)n.size() - 1, 2);
+        edges(y, h, under);
         // a stack opens out when clicked; a single one opens its app. note -1 = the whole stack
         bool stack = n.size() > 1;
         NoteCard(n[0], D2D1::RectF(x, y, r, y + h), g, stack ? -1 : 0, stack ? A_EXPAND : A_OPEN);
@@ -345,7 +371,7 @@ float NotifCenter::DrawNotes(float x, float y) {
 }
 
 void NotifCenter::DrawDate(D2D1_RECT_F r, const SYSTEMTIME &now) {
-    Card(r, R_CARD);
+    Card(r, R_CARD());
     float x = r.left + 16;
     std::wstring day = DAYS[now.wDayOfWeek];
     CharUpperW(&day[0]);
@@ -365,7 +391,7 @@ void NotifCenter::Hand(float cx, float cy, float deg, float from, float to, floa
 }
 
 void NotifCenter::DrawClock(D2D1_RECT_F r, const SYSTEMTIME &now) {
-    Card(r, R_CARD);
+    Card(r, R_CARD());
     float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2, R = (r.right - r.left) / 2 - 13;
     D2D1_COLOR_F ink = g_pal.dark ? Rgb(0xF5F5F7) : Rgb(0x111113);
     Circle(cx, cy, R, g_pal.dark ? Rgb(0x0C0C0E, 0.85f) : Rgb(0xFFFFFF));
@@ -401,7 +427,7 @@ float NotifCenter::DrawMonth(float x, float y, const SYSTEMTIME &now) {
     const float cellH = 28, top = 66;
     float h = top + rows * cellH + 10;
     D2D1_RECT_F r = D2D1::RectF(x, y, x + COL, y + h);
-    Card(r, R_CARD);
+    Card(r, R_CARD());
     bool cur = month == now.wMonth - 1 && year == now.wYear;
     std::wstring t = MONTHS[month];
     if (year != now.wYear) t += L" " + std::to_wstring(year);
@@ -445,27 +471,27 @@ void NotifCenter::OnPaint() {
     }
     SYSTEMTIME now;
     GetLocalTime(&now);
-    // the panel slides in; the picture inside it stays still, so it reads as glass.
-    // A second pass only when the cards got shorter than the scroll position.
-    float x = SPILL + slide * (W() - SPILL + SHADOW);
-    for (int pass = 0; pass < 2; pass++) {
+    // the glass drops down; the picture inside it stays still, so it reads as glass.
+    // Another pass when the cards' height changed (the glass follows it) or they got
+    // shorter than the scroll position.
+    float x = SPILL;
+    for (int pass = 0; pass < 3; pass++) {
         rt->Clear(D2D1::ColorF(0, 0, 0, 0));
         hits.clear();
-        D2D1_RECT_F pr = PanelRect(x);
+        float oldH = PanelH();
+        D2D1_RECT_F pr = PanelRect();
         Panel(pr);
         rt->PushAxisAlignedClip(D2D1::RectF(pr.left, pr.top + 2, pr.right, pr.bottom - 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-        float y0 = TOP + PAD - scroll, y = DrawNotes(x, y0);
+        float y0 = pr.top + PAD - scroll, y = DrawNotes(x, y0);
         float half = (COL - CGAP) / 2;
         DrawDate(D2D1::RectF(x, y, x + half, y + half), now);
         DrawClock(D2D1::RectF(x + half + CGAP, y, x + COL, y + half), now);
         y += half + CGAP;
-        y = DrawMonth(x, y, now) + CGAP;
-        Pill(D2D1::RectF(x + COL / 2 - 82, y, x + COL / 2 + 82, y + 28), L"Notification Settings", A_SETTINGS, -1);
-        y += 28;
+        y = DrawMonth(x, y, now);
         rt->PopAxisAlignedClip();
         contentH = y - y0;
-        if (scroll <= MaxScroll()) break;
-        scroll = MaxScroll();
+        if (scroll > MaxScroll()) { scroll = MaxScroll(); continue; }
+        if (fabsf(PanelH() - oldH) < 0.5f) break;
     }
     SafeRelease(glass);
 }
@@ -523,6 +549,7 @@ void NotifCenter::Open(RECT r) {
     scroll = 0;
     hotGroup = hotNote = -1;
     expanded.clear();
+    allOpen = false;
     slide = 1;
     ticks = 0;
     opening = true;
@@ -598,13 +625,13 @@ void NotifCenter::OnMouse(UINT msg, float x, float y, WPARAM wp) {
         if (s != scroll) { scroll = s; hotGroup = hotNote = -1; Invalidate(); }
         return;
     }
-    D2D1_RECT_F pr = PanelRect(SPILL);
+    D2D1_RECT_F pr = PanelRect();
     bool onPanel = x >= pr.left && x <= pr.right && y >= pr.top && y <= pr.bottom;
     const Hit *h = nullptr;
     if (onPanel) for (auto &k : hits)   // cards scrolled out of the panel don't count
         if (x >= k.r.left && x <= k.r.right && y >= k.r.top && y <= k.r.bottom) { h = &k; break; }
     if (msg == WM_MOUSEMOVE) {
-        bool card = h && (h->act == A_OPEN || h->act == A_EXPAND || (h->act == A_CLEAR && h->group == hotGroup && h->note == hotNote));
+        bool card = h && (h->act == A_OPEN || h->act == A_EXPAND || h->act == A_EXPANDALL || (h->act == A_CLEAR && h->group == hotGroup && h->note == hotNote));
         int g = card ? h->group : -1, n = card ? h->note : -1;
         if (g != hotGroup || n != hotNote) { hotGroup = g; hotNote = n; Invalidate(); }
         return;
@@ -617,6 +644,8 @@ void NotifCenter::OnMouse(UINT msg, float x, float y, WPARAM wp) {
     Hit k = *h;   // painting rebuilds the list
     switch (k.act) {
     case A_EXPAND: expanded.insert(groups[k.group].key); hotGroup = hotNote = -1; break;
+    case A_EXPANDALL: allOpen = true; hotGroup = hotNote = -1; break;
+    case A_COLLAPSEALL: allOpen = false; expanded.clear(); scroll = 0; break;
     case A_COLLAPSE: expanded.erase(groups[k.group].key); break;
     case A_CLEAR: Remove(k.group, k.note); break;
     case A_CLEARALL: Remove(-1, -1); break;
@@ -639,14 +668,15 @@ void NotifCenter::OnMouse(UINT msg, float x, float y, WPARAM wp) {
     Invalidate();
 }
 
-// from under the panel to the bottom, along the monitor's right edge. With the Windows
-// taskbar hidden that's the very bottom (the Dock's reserved strip is in the middle).
+// in the middle of the monitor, from under the panel down to the bottom: with the
+// Windows taskbar hidden that's the very bottom (the Dock's reserved strip is in the
+// middle). The glass itself is only as tall as its cards.
 static RECT ColumnRect(HMONITOR mon, int top) {
     MONITORINFO mi = {sizeof(mi)};
     GetMonitorInfo(mon, &mi);
     float sc = DpiScaleForMonitor(mon);
-    return {mi.rcMonitor.right - (int)((SPILL + COL + EDGE) * sc + 0.5f), top, mi.rcMonitor.right,
-            g_set.taskbar == 2 ? mi.rcMonitor.bottom : mi.rcWork.bottom};
+    int w = (int)((SPILL * 2 + COL) * sc + 0.5f), cx = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+    return {cx - w / 2, top, cx - w / 2 + w, g_set.taskbar == 2 ? mi.rcMonitor.bottom : mi.rcWork.bottom};
 }
 
 void CalendarToggle(RECT anchor) {
@@ -678,5 +708,5 @@ void CalendarDemo(bool expanded) {
     HMONITOR mon = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
     GetMonitorInfo(mon, &mi);
     g_nc->Open(ColumnRect(mon, mi.rcMonitor.top + (int)(PanelBottom() * DpiScaleForMonitor(mon))));
-    if (expanded) g_nc->expanded.insert(L"Chrome");
+    if (expanded) { g_nc->allOpen = true; g_nc->expanded.insert(L"Chrome"); }
 }

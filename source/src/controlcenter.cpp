@@ -353,7 +353,7 @@ void CCenter::OnMouse(UINT msg, float x, float y, WPARAM) {
         case 21: ShellOpen(L"ms-settings:quiethours"); break;                                  // focus
         case 22: g_set.caffeine = !g_set.caffeine; CaffeineSet(g_set.caffeine); SaveSettings(); MenuBarRefresh(); break; // awake
         case 23: Show(false); MissionControlToggle(); break;                                   // mission control
-        case 40: Show(false); ShellOpen(L"ms-settings:"); break;                               // settings
+        case 40: Show(false); SettingsOpen(); break;                                          // Golden Gate Settings
         case 42: Show(false); SendKeys({VK_LWIN, VK_SHIFT, 'S'}); return;                       // screenshot
         case 50: SendKeys({VK_MEDIA_PREV_TRACK}); return;                                       // previous
         case 51: SendKeys({VK_MEDIA_PLAY_PAUSE}); return;                                       // play/pause

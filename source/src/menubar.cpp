@@ -11,6 +11,13 @@ static float BarH() { return (float)g_set.panelHeight; }   // logical height
 // .. 100 solid), and the colour blended from a neutral grey toward the accent
 // by the tint setting (panelTint, 0 neutral .. 100 strongly accent-tinted).
 static unsigned PanelTint() {
+    if (g_set.glassPreset == 3) {   // Solid: the chosen colour, toned toward the theme so the text reads
+        int base = g_pal.dark ? 0x1E : 0xF2;
+        unsigned c = g_set.solidColor == 0 ? (unsigned)(base * 0x10101) : g_set.solidColor == 1 ? g_set.accent : g_set.solidColor;
+        float t = g_pal.dark ? 0.45f : 0.30f;
+        int R = base + (int)((int)((c >> 16) & 255) - base) * t, G = base + (int)((int)((c >> 8) & 255) - base) * t, B = base + (int)((int)(c & 255) - base) * t;
+        return 0xFF000000u | ((unsigned)B << 16) | ((unsigned)G << 8) | (unsigned)R;
+    }
     unsigned a = (unsigned)(0x18 + g_set.panelGlass * 0xB0 / 100);   // 24..200 alpha
     if (a > 0xE0) a = 0xE0;
     int baseV = g_pal.dark ? 0x14 : 0xF2;                 // neutral grey per channel
@@ -159,6 +166,7 @@ struct Bar : Surface {
     void OnMouseLeave() override { if (hot != -1) { hot = -1; Invalidate(); } }
     LRESULT OnMessage(UINT msg, WPARAM wp, LPARAM lp, bool &handled) override;
     ULONGLONG lastFix = 0;   // throttle for the work-area watchdog
+    RECT resv = {};          // the strip last reserved (SETPOS only when it changes)
     RECT placed = {};        // where the panel belongs
     bool fsHidden = false;   // hidden because a full-screen app is on this monitor
     void Rebuild();
@@ -516,6 +524,7 @@ static void RegisterAppBar(Bar *b, bool add) {
     abd.uCallbackMessage = WM_GG_TRAY;
     abd.uEdge = ABE_TOP;
     SHAppBarMessage(add ? ABM_NEW : ABM_REMOVE, &abd);
+    b->resv = {};   // a new registration reserves nothing until SETPOS
 }
 
 // position the bar window across the top of its monitor, and reserve that strip
@@ -525,7 +534,9 @@ static void RegisterAppBar(Bar *b, bool add) {
 static void PlaceBar(Bar *b, MONITORINFO &mi) {
     float sc = DpiScaleForMonitor(b->mon);
     int h = (int)(BarH() * sc + 0.5f), gap = (int)(g_set.panelGap * sc + 0.5f);
-    int strip = h + 2 * gap;   // the same gap above and below
+    // the same gap above and below; with the gap around windows, that strip gives the
+    // gap below, so windows sit exactly one gap under the panel, as at the screen edges
+    int strip = h + gap + (g_set.windowGap > 0 ? 0 : gap);
     RECT r = mi.rcMonitor;
     r.bottom = r.top + strip;
     if (g_set.menubar) {
@@ -536,10 +547,16 @@ static void PlaceBar(Bar *b, MONITORINFO &mi) {
         abd.rc.bottom = mi.rcMonitor.top + strip;
         SHAppBarMessage(ABM_QUERYPOS, &abd);
         abd.rc.bottom = abd.rc.top + strip;
-        SHAppBarMessage(ABM_SETPOS, &abd);
+        // every SETPOS makes Windows lay out maximized windows again: only when it changes
+        if (!EqualRect(&abd.rc, &b->resv)) {
+            b->resv = abd.rc;
+            SHAppBarMessage(ABM_SETPOS, &abd);
+            // Windows takes a moment to move the work area: give the watchdog time
+            b->lastFix = GetTickCount64();
+        }
         r = abd.rc;
     }
-    InflateRect(&r, -gap, -gap);
+    r = {r.left + gap, r.top + gap, r.right - gap, r.top + gap + h};
     b->placed = r;
     b->Move(r);
     SetWindowPos(b->hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
@@ -582,6 +599,7 @@ static void EnsureReserved(Bar *b) {
     SHAppBarMessage(ABM_REMOVE, &abd);
     RegisterAppBar(b, true);
     PlaceBar(b, mi);
+    WindowGapsApply();   // back inside the panel
 }
 
 static BOOL CALLBACK MonCb(HMONITOR mon, HDC, LPRECT, LPARAM) {
@@ -671,6 +689,7 @@ void MenuBarStart() {
     MenuBarStatus();
     EnumDisplayMonitors(nullptr, nullptr, MonCb, 0);
     g_timer = SetTimer(nullptr, 0, g_set.clockSeconds ? 1000 : 2000, MenuBarTimer);
+    WindowGapsApply();   // after the panel, so it stacks inside it
 }
 
 void MenuBarStop() {
@@ -688,4 +707,282 @@ void MenuBarStop() {
 
 void MenuBarRefresh() {
     for (auto *b : g_bars) b->Rebuild();
+}
+
+// ------------------------------------------------------------ window gap ---
+// Space between maximized windows and the panel, the Dock and the screen edges.
+// Windows keeps maximized windows out of strips reserved with the AppBar API, the
+// same way as the panel's, so each screen edge gets an invisible window reserving
+// a strip as wide as the gap. Registered after the panel and the Dock, it stacks
+// inside them. Removed on exit; Windows drops them anyway if Golden Gate stops.
+struct GapStrip { HWND hwnd; HMONITOR mon; UINT edge; RECT last; };
+static std::vector<GapStrip> g_gaps;
+
+static void PlaceGap(GapStrip &s) {
+    MONITORINFO mi = {sizeof(mi)};
+    if (!GetMonitorInfo(s.mon, &mi)) return;
+    int g = std::max(1, (int)(g_set.windowGap * DpiScaleForMonitor(s.mon) + 0.5f));
+    APPBARDATA abd = {sizeof(abd)};
+    abd.hWnd = s.hwnd;
+    abd.uEdge = s.edge;
+    auto size = [&](RECT &r) {
+        if (s.edge == ABE_LEFT) r.right = r.left + g;
+        else if (s.edge == ABE_RIGHT) r.left = r.right - g;
+        else if (s.edge == ABE_TOP) r.bottom = r.top + g;
+        else r.top = r.bottom - g;
+    };
+    abd.rc = mi.rcMonitor;
+    size(abd.rc);
+    SHAppBarMessage(ABM_QUERYPOS, &abd);   // moves it inside the panel or the Dock
+    size(abd.rc);
+    if (EqualRect(&abd.rc, &s.last)) return;   // unchanged: don't make Windows lay out again
+    s.last = abd.rc;
+    SHAppBarMessage(ABM_SETPOS, &abd);
+}
+
+static LRESULT CALLBACK GapProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_GG_TRAY) {   // Windows re-laid out the reserved strips
+        if (wp == ABN_POSCHANGED)
+            for (auto &s : g_gaps) if (s.hwnd == h) PlaceGap(s);
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+static BOOL CALLBACK GapMonCb(HMONITOR mon, HDC, LPRECT, LPARAM) {
+    for (UINT edge : {ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM}) {
+        HWND h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"GoldenGateGap", L"", WS_POPUP, 0, 0, 0, 0,
+                                 nullptr, nullptr, g_inst, nullptr);   // never shown
+        if (!h) continue;
+        APPBARDATA abd = {sizeof(abd)};
+        abd.hWnd = h;
+        abd.uCallbackMessage = WM_GG_TRAY;
+        if (!SHAppBarMessage(ABM_NEW, &abd)) { DestroyWindow(h); continue; }
+        g_gaps.push_back({h, mon, edge, {}});
+        PlaceGap(g_gaps.back());
+    }
+    return TRUE;
+}
+
+void WindowGapsStop() {
+    for (auto &s : g_gaps) {
+        APPBARDATA abd = {sizeof(abd)};
+        abd.hWnd = s.hwnd;
+        SHAppBarMessage(ABM_REMOVE, &abd);
+        DestroyWindow(s.hwnd);
+    }
+    g_gaps.clear();
+}
+
+// (re)build the strips; called after the panel or the Dock re-register theirs
+// Every change to a reserved strip makes Windows lay out all maximized windows
+// again; changes made back to back are merged into one. So a new gap resizes the
+// strips that are already there, all at once, instead of removing and adding them
+// (which made every window jump several times).
+void GapApply() {
+    GapSync();
+    MenuBarRelayout();
+    DockRelayout();
+    if (g_set.windowGap <= 0) WindowGapsStop();
+    else if (g_gaps.empty()) WindowGapsApply();
+    else for (auto &s : g_gaps) PlaceGap(s);
+    WindowFillRefit();
+}
+
+void WindowGapsApply() {
+    WindowGapsStop();
+    WindowFillRefit();   // runs a moment later, once Windows has moved the work area
+    if (g_set.windowGap <= 0) return;
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc = {sizeof(wc)};
+        wc.lpfnWndProc = GapProc;
+        wc.hInstance = g_inst;
+        wc.lpszClassName = L"GoldenGateGap";
+        registered = RegisterClassExW(&wc) != 0;
+    }
+    EnumDisplayMonitors(nullptr, nullptr, GapMonCb, 0);
+}
+
+// ---------------------------------------------------------------- window corners
+// Settings > Windows > Window corners. Uses DWM's documented corner preference
+// (DWMWA_WINDOW_CORNER_PREFERENCE) on other apps' main windows. It lasts only as
+// long as the window, and every window touched is put back to Windows' default
+// when the option is turned off or Golden Gate quits.
+//
+// Windows always draws a maximized window square, whatever is asked. So with
+// Small or Round (and "Keep maximized windows round"), a window that gets
+// maximized is turned back into a normal window filling the same space: the
+// work area, which already leaves the panel, the Dock and the gap free. Pressing
+// maximize on it again returns it to its size from before. Turning the option
+// off or quitting maximizes those windows again, as they were.
+static HWINEVENTHOOK g_cornerShow = nullptr, g_cornerFg = nullptr, g_fillHook = nullptr;
+static std::vector<HWND> g_cornered;
+struct Filled { HWND h; RECT before, fill; };   // placement rects: its size from before, and the space it fills
+struct FillCount { HWND h; ULONGLONG t0; int n; };
+static std::vector<FillCount> g_fillCount;
+static std::vector<Filled> g_filled;
+static std::vector<HWND> g_fillGiveUp;   // apps that maximize themselves again at once: left alone
+
+static int CornerPref() {   // setting -> DWM_WINDOW_CORNER_PREFERENCE
+    switch (g_set.windowCorners) {
+        case 1: return 1;    // DWMWCP_DONOTROUND
+        case 2: return 3;    // DWMWCP_ROUNDSMALL
+        case 3: return 2;    // DWMWCP_ROUND
+    }
+    return 0;                // DWMWCP_DEFAULT
+}
+static bool FillOn() { return g_set.fillMaximized && (g_set.windowCorners == 2 || g_set.windowCorners == 3); }
+
+static bool CornerTarget(HWND h) {
+    if (!h || !IsWindowVisible(h) || GetAncestor(h, GA_ROOT) != h) return false;
+    LONG st = GetWindowLongW(h, GWL_STYLE), ex = GetWindowLongW(h, GWL_EXSTYLE);
+    if (st & WS_CHILD) return false;
+    if ((st & WS_CAPTION) != WS_CAPTION && !(st & WS_THICKFRAME)) return false;   // menus, tooltips, popups
+    if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    return pid != GetCurrentProcessId();
+}
+
+static void CornerSet(HWND h) {
+    if (!CornerTarget(h)) return;
+    int p = CornerPref();
+    if (FAILED(DwmSetWindowAttribute(h, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &p, sizeof(p)))) return;
+    if (std::find(g_cornered.begin(), g_cornered.end(), h) != g_cornered.end()) return;
+    if (g_cornered.size() >= 256)   // forget windows that have closed
+        g_cornered.erase(std::remove_if(g_cornered.begin(), g_cornered.end(), [](HWND w) { return !IsWindow(w); }),
+                         g_cornered.end());
+    g_cornered.push_back(h);
+}
+
+static bool Near(const RECT &a, const RECT &b) {
+    return abs(a.left - b.left) <= 3 && abs(a.top - b.top) <= 3 && abs(a.right - b.right) <= 3 && abs(a.bottom - b.bottom) <= 3;
+}
+
+// make h, now normal, cover its monitor's work area exactly: the window rect
+// includes invisible resize borders, so measure them and add them back
+static void FillTo(HWND h) {
+    MONITORINFO mi = {sizeof(mi)};
+    if (!GetMonitorInfo(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) return;
+    RECT wr, fr;
+    if (!GetWindowRect(h, &wr) || FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &fr, sizeof(fr)))) return;
+    RECT want = {mi.rcWork.left - (fr.left - wr.left), mi.rcWork.top - (fr.top - wr.top),
+                 mi.rcWork.right + (wr.right - fr.right), mi.rcWork.bottom + (wr.bottom - fr.bottom)};
+    if (!EqualRect(&want, &wr))
+        SetWindowPos(h, nullptr, want.left, want.top, want.right - want.left, want.bottom - want.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+}
+
+static bool Fillable(HWND h) {
+    if (!CornerTarget(h)) return false;
+    LONG st = GetWindowLongW(h, GWL_STYLE);
+    // a resizable window with a maximize button (full-screen apps and games have neither)
+    return (st & WS_THICKFRAME) && (st & WS_MAXIMIZEBOX) &&
+           std::find(g_fillGiveUp.begin(), g_fillGiveUp.end(), h) == g_fillGiveUp.end();
+}
+
+static void FillWindow(HWND h) {
+    if (!IsZoomed(h) || IsIconic(h) || !Fillable(h)) return;
+    WINDOWPLACEMENT wp = {sizeof(wp)};
+    if (!GetWindowPlacement(h, &wp)) return;
+    // an app that maximizes itself again at once would bounce for ever: leave it alone
+    ULONGLONG now = GetTickCount64();
+    auto c = std::find_if(g_fillCount.begin(), g_fillCount.end(), [h](const FillCount &f) { return f.h == h; });
+    if (c == g_fillCount.end()) {
+        g_fillCount.erase(std::remove_if(g_fillCount.begin(), g_fillCount.end(), [now](const FillCount &f) { return now - f.t0 > 3000; }), g_fillCount.end());
+        g_fillCount.push_back({h, now, 0});
+        c = g_fillCount.end() - 1;
+    } else if (now - c->t0 > 3000) { c->t0 = now; c->n = 0; }
+    if (++c->n > 4) { g_fillGiveUp.push_back(h); return; }
+    auto it = std::find_if(g_filled.begin(), g_filled.end(), [h](const Filled &f) { return f.h == h; });
+    if (it != g_filled.end()) {
+        // maximize pressed on a window we filled: back to its size from before
+        if (Near(wp.rcNormalPosition, it->fill)) {
+            wp.showCmd = SW_SHOWNORMAL;
+            wp.flags = 0;
+            wp.rcNormalPosition = it->before;
+            SetWindowPlacement(h, &wp);
+            g_filled.erase(it);
+            return;
+        }
+    }
+    RECT before = wp.rcNormalPosition;
+    wp.showCmd = SW_SHOWNORMAL;   // normal again, straight into the space (no trip to its old size)
+    wp.flags = 0;
+    MONITORINFO mi = {sizeof(mi)}, pm = {sizeof(pm)};
+    GetMonitorInfo(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+    GetMonitorInfo(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &pm);
+    wp.rcNormalPosition = mi.rcWork;   // placement rects are relative to the main monitor's work area
+    OffsetRect(&wp.rcNormalPosition, -pm.rcWork.left, -pm.rcWork.top);
+    SetWindowPlacement(h, &wp);
+    FillTo(h);
+    WINDOWPLACEMENT now2 = {sizeof(now2)};
+    GetWindowPlacement(h, &now2);
+    if (it != g_filled.end()) { it->fill = now2.rcNormalPosition; return; }
+    g_filled.erase(std::remove_if(g_filled.begin(), g_filled.end(), [](const Filled &f) { return !IsWindow(f.h); }), g_filled.end());
+    g_filled.push_back({h, before, now2.rcNormalPosition});
+}
+
+static void CALLBACK FillEvent(HWINEVENTHOOK, DWORD, HWND h, LONG obj, LONG child, DWORD, DWORD) {
+    if (obj == OBJID_WINDOW && child == CHILDID_SELF && h && IsZoomed(h)) FillWindow(h);
+}
+
+// the work area moved (gap, panel, Dock): windows still filling the old one follow
+void WindowFillRefit() {
+    static UINT_PTR timer = 0;
+    if (g_filled.empty()) return;
+    if (timer) KillTimer(nullptr, timer);
+    // Windows moves the work area a moment after the strips change
+    timer = SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR id, DWORD) {
+        KillTimer(nullptr, id);
+        for (auto &f : g_filled) {
+            WINDOWPLACEMENT wp = {sizeof(wp)};
+            if (!IsWindow(f.h) || IsZoomed(f.h) || IsIconic(f.h) || !GetWindowPlacement(f.h, &wp)) continue;
+            if (!Near(wp.rcNormalPosition, f.fill)) continue;   // the user has moved or resized it
+            FillTo(f.h);
+            if (GetWindowPlacement(f.h, &wp)) f.fill = wp.rcNormalPosition;
+        }
+    });
+}
+
+static void CALLBACK CornerEvent(HWINEVENTHOOK, DWORD, HWND h, LONG obj, LONG child, DWORD, DWORD) {
+    if (obj == OBJID_WINDOW && child == CHILDID_SELF) CornerSet(h);
+}
+
+void WindowCornersStop() {
+    for (HWINEVENTHOOK *k : {&g_cornerShow, &g_cornerFg, &g_fillHook})
+        if (*k) { UnhookWinEvent(*k); *k = nullptr; }
+    int def = 0;   // DWMWCP_DEFAULT: back to how Windows draws it
+    for (HWND h : g_cornered)
+        if (IsWindow(h)) DwmSetWindowAttribute(h, 33, &def, sizeof(def));
+    g_cornered.clear();
+    // windows still filling the space: maximized again, with their old size to restore to
+    for (auto &f : g_filled) {
+        WINDOWPLACEMENT wp = {sizeof(wp)};
+        if (!IsWindow(f.h) || IsZoomed(f.h) || IsIconic(f.h) || !GetWindowPlacement(f.h, &wp)) continue;
+        if (!Near(wp.rcNormalPosition, f.fill)) continue;
+        wp.showCmd = SW_SHOWMAXIMIZED;
+        wp.flags = 0;
+        wp.rcNormalPosition = f.before;
+        SetWindowPlacement(f.h, &wp);
+    }
+    g_filled.clear();
+    g_fillGiveUp.clear();
+    g_fillCount.clear();
+}
+
+void WindowCornersApply() {
+    WindowCornersStop();
+    if (!CornerPref()) return;
+    EnumWindows([](HWND h, LPARAM) -> BOOL { CornerSet(h); return TRUE; }, 0);
+    g_cornerShow = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, CornerEvent, 0, 0,
+                                   WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    g_cornerFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, CornerEvent, 0, 0,
+                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    if (!FillOn()) return;
+    EnumWindows([](HWND h, LPARAM) -> BOOL { FillWindow(h); return TRUE; }, 0);
+    // maximizing moves the window: one event per change of size or place
+    g_fillHook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, FillEvent, 0, 0,
+                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
 }

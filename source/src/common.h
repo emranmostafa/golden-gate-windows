@@ -72,13 +72,20 @@ struct Settings {
     bool menubar = true, clock24 = false, clockSeconds = false, clockDate = true, clockCenter = true;
     bool showBattery = true;
     int panelHeight = 26;    // logical px
-    int panelGap = 0;        // logical px around the panel; 0 = attached to the screen edges
+    // one gap for everything (Settings: Gap): the panel's and the Dock's distance from the
+    // screen edges and, with gapWindows, maximized windows' distance from the edges, the
+    // panel and the Dock. panelGap, dockGap and windowGap follow it (GapSync).
+    int gap = 6;             // logical px, even, 0..24; 0 = attached to the screen edges
+    bool gapWindows = false;
+    int panelGap = 6;        // = gap
     int panelRound = 0;      // corners: 0 square .. 100 a full pill
     int panelSpacing = 16;   // logical px between the panel's items
     int panelText = 100;     // text and icon size, %
     int panelGlass = 45;     // 0 = clearest glass, 100 = solid (opacity)
     int panelTint = 15;      // 0 = neutral grey glass, 100 = strongly accent-tinted
-    int glassPreset = 1;     // 0 Clear, 1 Balanced, 2 Tinted (quick presets)
+    int glassPreset = 1;     // 0 Clear, 1 Balanced, 2 Tinted (quick presets), 3 Solid
+    int ncRound = 18;        // Notification Center's corners, logical px (its cards: 2 less)
+    unsigned solidColor = 0; // for Solid: 0 the theme's grey, 1 the accent, else 0xRRGGBB
     // dock
     bool dock = true, dockMagnify = true, dockAutohide = false, dockReserve = true;
     // how the Dock hides: 0 never (reserves space), 1 intellihide (hides only
@@ -86,7 +93,10 @@ struct Settings {
     int dockHide = 1;
     int dockSize = 52, dockMagnifySize = 84;
     int dockRound = 100;     // corners: 0 square .. 100 a full pill
-    int dockGap = 6;         // logical px between the Dock and the screen edge
+    int dockGap = 6;         // = gap
+    int windowGap = 0;       // = gap with gapWindows, else 0 (see WindowGapsApply)
+    int windowCorners = 0;   // other apps' window corners: 0 Windows default, 1 square, 2 small round, 3 round
+    bool fillMaximized = true;   // with small/round corners, maximized windows fill the space instead (see WindowCornersApply)
     int dockSpacing = 6;     // logical px between icons
     unsigned dockDotColor = 0;   // running dot: 0 automatic grey, 1 accent, else RGB
     int dlStyle = 0;            // Downloads stack: 0 fan, 1 grid, 2 automatic
@@ -240,11 +250,17 @@ void SendKeys(std::initializer_list<WORD> keys);
 void ForceForeground(HWND h);   // focus one of our windows even when Windows' focus lock would refuse
 
 // -------------------------------------------------------------- modules ---
+// the space between maximized windows and the panel, the Dock and the screen edges
+void WindowGapsApply();  void WindowGapsStop();
+void GapSync();          // panelGap, dockGap, windowGap from gap
+void GapApply();         // after gap or gapWindows changed: re-place the panel, the Dock and the window gap
+void WindowCornersApply();  void WindowCornersStop();
+void WindowFillRefit();   // the space for windows changed: filled windows follow
 void MenuBarStart();   void MenuBarStop();   void MenuBarRefresh();   void MenuBarReassert();   void MenuBarRetint();
 void MenuBarRelayout();   // height or gap changed
 void MenuBarReshape();    // corners, spacing or text size changed
 void MenuBarStatus();     // volume / network icons: read their state again
-void DockStart();      void DockStop();      void DockRefresh();      void DockReassert();      void DockPeriodicRefresh();   void DockRetint();
+void DockStart();      void DockStop();      void DockRefresh();      void DockReassert();      void DockPeriodicRefresh();   void DockRetint();   void DockRelayout();
 void MenuBarFullscreenSync();   void DockFullscreenSync();   // step aside for a full-screen app
 void TaskbarKeepHidden();
 void ControlCenterToggle(RECT anchor);   void ControlCenterHide();

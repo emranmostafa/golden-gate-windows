@@ -42,7 +42,7 @@ bool GfxInit() {
 }
 
 // --- real acrylic blur via the (undocumented but long-stable) composition API
-enum GG_ACCENT_STATE { GG_ACCENT_ENABLE_ACRYLICBLURBEHIND = 4 };
+enum GG_ACCENT_STATE { GG_ACCENT_ENABLE_GRADIENT = 1, GG_ACCENT_ENABLE_ACRYLICBLURBEHIND = 4 };
 struct GG_ACCENT_POLICY { DWORD state; DWORD flags; DWORD gradient; DWORD anim; };
 struct GG_WINCOMPATTRDATA { DWORD attrib; PVOID data; SIZE_T size; };
 typedef BOOL(WINAPI *SetWCA)(HWND, GG_WINCOMPATTRDATA *);
@@ -53,7 +53,8 @@ void EnableAcrylic(HWND hwnd, unsigned abgrTint) {
     // drop the DWM system backdrop so the two don't fight
     int none = 1;   // DWMSBT_NONE
     DwmSetWindowAttribute(hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &none, sizeof(none));
-    GG_ACCENT_POLICY accent = {GG_ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgrTint, 0};
+    // a fully opaque tint (Solid) is a plain fill: the acrylic would still mix in a little of what's behind
+    GG_ACCENT_POLICY accent = {(abgrTint >> 24) == 0xFF ? GG_ACCENT_ENABLE_GRADIENT : GG_ACCENT_ENABLE_ACRYLICBLURBEHIND, 0, abgrTint, 0};
     GG_WINCOMPATTRDATA data = {19 /*WCA_ACCENT_POLICY*/, &accent, sizeof(accent)};
     set(hwnd, &data);
 }

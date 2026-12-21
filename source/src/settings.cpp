@@ -21,12 +21,15 @@ struct Row {
     std::wstring unit;
     std::function<void(int)> preview;
     std::vector<int> stops;   // labelled detents: the knob sticks to the nearest one
+    int step = 0;             // instead: moves in steps of this size, and the stops are only labels
     // colour rows: the swatches offered (empty = the accent presets). Two special
     // values: kColorAuto (drawn in the theme's grey) and kColorAccent (follows the
     // accent colour; drawn with a white ring so it reads apart from the presets)
     std::vector<unsigned> colors;
 };
 static const unsigned kColorAuto = 0, kColorAccent = 1;
+// moving Opacity or Tint means glass again: the preset nearest to it
+static void LeaveSolid() { if (g_set.glassPreset == 3) g_set.glassPreset = g_set.panelGlass < 33 ? 0 : g_set.panelGlass < 60 ? 1 : 2; }
 static const std::vector<unsigned> kAccentPresets = {0x3478F6, 0x30D158, 0xFF9F0A, 0xFF375F, 0xBF5AF2, 0x64D2FF, 0xFFD60A, 0x8E8E93};
 static const std::vector<unsigned> &SwatchesOf(const Row &r) { return r.colors.empty() ? kAccentPresets : r.colors; }
 
@@ -128,28 +131,32 @@ void SettingsWin::BuildPages() {
             g_set.glassPreset = v;
             if (v == 0) { g_set.panelGlass = 20; g_set.panelTint = 0; }
             else if (v == 1) { g_set.panelGlass = 45; g_set.panelTint = 15; }
-            else { g_set.panelGlass = 72; g_set.panelTint = 55; }
+            else if (v == 2) { g_set.panelGlass = 72; g_set.panelTint = 55; }
             MenuBarRetint(); ApplyLive();
-        }, {L"Clear", L"Balanced", L"Tinted"}});
+        }, {L"Clear", L"Balanced", L"Tinted", L"Solid"}});
+    mb.rows.push_back({C_COLOR, L"Solid colour", L"For Solid. Kept dark enough (light enough in light mode) for the text. First: grey; second: your accent colour",
+        []() { return (int)g_set.solidColor; }, [](int v) { g_set.solidColor = (unsigned)v; g_set.glassPreset = 3; MenuBarRetint(); ApplyLive(); }});
+    mb.rows.back().colors = {kColorAuto, kColorAccent, 0x3478F6, 0x30D158, 0xFF9F0A, 0xFF375F, 0xBF5AF2, 0x64D2FF};
     mb.rows.push_back({C_SLIDER, L"Opacity", L"Lower is clearer; higher is more solid",
-        []() { return g_set.panelGlass; }, [](int v) { g_set.panelGlass = v; MenuBarRetint(); ApplyLive(); }, {}, 0, 100});
+        []() { return g_set.panelGlass; }, [](int v) { g_set.panelGlass = v; LeaveSolid(); MenuBarRetint(); ApplyLive(); }, {}, 0, 100});
     mb.rows.back().unit = L"%";
     mb.rows.back().stops = {0, 25, 50, 75, 100};
-    mb.rows.back().preview = [](int v) { g_set.panelGlass = v; MenuBarRetint(); };
+    mb.rows.back().preview = [](int v) { g_set.panelGlass = v; LeaveSolid(); MenuBarRetint(); };
     mb.rows.push_back({C_SLIDER, L"Tint", L"How much the glass takes on your accent colour",
-        []() { return g_set.panelTint; }, [](int v) { g_set.panelTint = v; MenuBarRetint(); ApplyLive(); }, {}, 0, 100});
+        []() { return g_set.panelTint; }, [](int v) { g_set.panelTint = v; LeaveSolid(); MenuBarRetint(); ApplyLive(); }, {}, 0, 100});
     mb.rows.back().unit = L"%";
     mb.rows.back().stops = {0, 25, 50, 75, 100};
-    mb.rows.back().preview = [](int v) { g_set.panelTint = v; MenuBarRetint(); };
+    mb.rows.back().preview = [](int v) { g_set.panelTint = v; LeaveSolid(); MenuBarRetint(); };
     mb.rows.push_back({C_HEADER, L"Size and shape"});
     mb.rows.push_back({C_SLIDER, L"Height", L"Thickness of the panel",
         []() { return g_set.panelHeight; }, [](int v) { g_set.panelHeight = v; MenuBarRelayout(); ApplyLive(); }, {}, 22, 56});
     mb.rows.back().unit = L" px";   // resizes every maximized window too: applied on release
     mb.rows.back().stops = {22, 28, 36, 46, 56};
-    mb.rows.push_back({C_SLIDER, L"Gap", L"Space around the panel, so it floats; 0 attaches it to the screen edges",
-        []() { return g_set.panelGap; }, [](int v) { g_set.panelGap = v; MenuBarRelayout(); ApplyLive(); }, {}, 0, 20});
-    mb.rows.back().unit = L" px";
-    mb.rows.back().stops = {0, 4, 8, 12, 20};
+    mb.rows.push_back({C_SLIDER, L"Gap", L"One gap for the panel, the Dock and windows, so the space matches all around; 0 attaches them to the screen edges",
+        []() { return g_set.gap; }, [](int v) { g_set.gap = v; GapApply(); ApplyLive(); }, {}, 0, 24});
+    mb.rows.back().unit = L" px";   // moves the Dock and maximized windows too: applied on release
+    mb.rows.back().stops = {0, 6, 12, 18, 24};
+    mb.rows.back().step = 2;
     mb.rows.push_back({C_SLIDER, L"Roundness", L"0 is square, 100 a full pill. Round glass is see-through but not blurred",
         []() { return g_set.panelRound; }, [](int v) { g_set.panelRound = v; MenuBarReshape(); ApplyLive(); }, {}, 0, 100});
     mb.rows.back().unit = L"%";
@@ -159,6 +166,7 @@ void SettingsWin::BuildPages() {
         []() { return g_set.panelSpacing; }, [](int v) { g_set.panelSpacing = v; MenuBarReshape(); ApplyLive(); }, {}, 8, 32});
     mb.rows.back().unit = L" px";
     mb.rows.back().stops = {8, 16, 24, 32};
+    mb.rows.back().step = 2;
     mb.rows.back().preview = [](int v) { g_set.panelSpacing = v; MenuBarReshape(); };
     mb.rows.push_back({C_SLIDER, L"Text and icon size", L"",
         []() { return g_set.panelText; }, [](int v) { g_set.panelText = v; MenuBarReshape(); ApplyLive(); }, {}, 80, 140});
@@ -167,10 +175,16 @@ void SettingsWin::BuildPages() {
     mb.rows.back().preview = [](int v) { g_set.panelText = v; MenuBarReshape(); };
     mb.rows.push_back({C_BUTTON, L"Reset size and shape", L"", nullptr, nullptr, {}, 0, 100, []() {
         Settings d;
-        g_set.panelHeight = d.panelHeight; g_set.panelGap = d.panelGap; g_set.panelRound = d.panelRound;
+        g_set.panelHeight = d.panelHeight; g_set.panelRound = d.panelRound;
         g_set.panelSpacing = d.panelSpacing; g_set.panelText = d.panelText;
-        MenuBarRelayout(); ApplyLive();
+        MenuBarRelayout(); ApplyLive();   // the gap is shared with the Dock and windows: left as it is
     }});
+    mb.rows.push_back({C_HEADER, L"Notification Center"});
+    mb.rows.push_back({C_SLIDER, L"Roundness", L"Corners of Notification Center; its cards follow",
+        []() { return g_set.ncRound; }, [](int v) { g_set.ncRound = v; ApplyLive(); }, {}, 0, 24});
+    mb.rows.back().unit = L" px";
+    mb.rows.back().stops = {0, 6, 12, 18, 24};
+    mb.rows.back().step = 2;
     mb.rows.push_back({C_HEADER, L"Clock"});
     mb.rows.push_back({C_SWITCH, L"24-hour clock", L"",
         []() { return g_set.clock24; }, [](int v) { g_set.clock24 = v; MenuBarRefresh(); ApplyLive(); }});
@@ -197,14 +211,16 @@ void SettingsWin::BuildPages() {
     dk.rows.back().unit = L"%";
     dk.rows.back().stops = {0, 25, 50, 75, 100};
     dk.rows.back().preview = [](int v) { g_set.dockRound = v; DockRefresh(); };
-    dk.rows.push_back({C_SLIDER, L"Gap", L"Between the Dock and the bottom of the screen",
-        []() { return g_set.dockGap; }, [](int v) { g_set.dockGap = v; DockStop(); DockStart(); ApplyLive(); }, {}, 0, 24});
+    dk.rows.push_back({C_SLIDER, L"Gap", L"One gap for the panel, the Dock and windows, so the space matches all around; 0 attaches them to the screen edges",
+        []() { return g_set.gap; }, [](int v) { g_set.gap = v; GapApply(); ApplyLive(); }, {}, 0, 24});
     dk.rows.back().unit = L" px";
     dk.rows.back().stops = {0, 6, 12, 18, 24};
+    dk.rows.back().step = 2;
     dk.rows.push_back({C_SLIDER, L"Spacing", L"Between the icons",
         []() { return g_set.dockSpacing; }, [](int v) { g_set.dockSpacing = v; DockRefresh(); ApplyLive(); }, {}, 0, 20});
     dk.rows.back().unit = L" px";
-    dk.rows.back().stops = {0, 6, 12, 20};
+    dk.rows.back().stops = {0, 4, 8, 12, 16, 20};
+    dk.rows.back().step = 2;
     dk.rows.back().preview = [](int v) { g_set.dockSpacing = v; DockRefresh(); };
     dk.rows.push_back({C_COLOR, L"Running dot colour", L"The dot under open apps. First: automatic grey; second: your accent colour",
         []() { return (int)g_set.dockDotColor; }, [](int v) { g_set.dockDotColor = (unsigned)v; DockRefresh(); ApplyLive(); }});
@@ -247,6 +263,13 @@ void SettingsWin::BuildPages() {
     wn.rows.push_back({C_SEG, L"Windows taskbar", L"Hidden gives the most macOS-like desktop",
         []() { return g_set.taskbar; }, [](int v) { g_set.taskbar = v; TaskbarApply(); ApplyLive(); },
         {L"Shown", L"Auto-hide", L"Hidden"}});
+    wn.rows.push_back({C_SWITCH, L"Gap around windows", L"Keep maximized windows one gap from the panel, the Dock and the screen edges. The gap is set on the Panel and Dock pages",
+        []() { return (int)g_set.gapWindows; }, [](int v) { g_set.gapWindows = v != 0; GapApply(); ApplyLive(); }});
+    wn.rows.push_back({C_SEG, L"Window corners", L"For app windows. Default is how Windows draws them",
+        []() { return g_set.windowCorners; }, [](int v) { g_set.windowCorners = v; WindowCornersApply(); ApplyLive(); },
+        {L"Default", L"Square", L"Small", L"Round"}});
+    wn.rows.push_back({C_SWITCH, L"Keep maximized windows round", L"With Small or Round. Windows draws maximized windows square, so they fill the space instead. Maximize again to go back to the size before",
+        []() { return (int)g_set.fillMaximized; }, [](int v) { g_set.fillMaximized = v != 0; WindowCornersApply(); ApplyLive(); }});
     wn.rows.push_back({C_SWITCH, L"Start Golden Gate at login", L"",
         []() { return g_set.startAtLogin; }, [](int v) { g_set.startAtLogin = v; SaveSettings(); }});
     wn.rows.push_back({C_HEADER, L"About"});
@@ -419,7 +442,7 @@ void SettingsWin::OnPaint() {
 }
 
 // Slider drag: the knob sticks to the nearest labelled stop and only moves on
-// once the pointer passes halfway to the next. While dragging only the cheap
+// once the pointer passes halfway to the next (or moves in steps, see Row::step). While dragging only the cheap
 // preview runs (if any); the full set() (save + apply) runs once on release.
 void SettingsWin::SliderTo(float x) {
     Row &r = *dragRow;
@@ -427,7 +450,8 @@ void SettingsWin::SliderTo(float x) {
     float f = std::max(0.f, std::min(1.f, (x - c.left) / std::max(1.f, c.right - c.left)));
     float raw = r.min + f * (r.max - r.min);
     int v = (int)lroundf(raw);
-    if (!r.stops.empty()) {
+    if (r.step > 0) v = std::min(r.max, r.min + (int)lroundf((raw - r.min) / r.step) * r.step);
+    else if (!r.stops.empty()) {
         v = r.stops[0];
         for (int s : r.stops) if (fabsf(s - raw) < fabsf(v - raw)) v = s;
     }
@@ -647,6 +671,6 @@ void ShowConfirm(const std::wstring &title, const std::wstring &body, const std:
     OpenDialog(title, body, okText, ok, false);
 }
 void ShowAbout() {
-    OpenDialog(L"About", L"Version 2.6.0\n\nA desktop layer that runs beside Windows. Nothing in Windows is patched.\n\nFree software under the GPL-3.0. Includes Bibata cursors and MacTahoe icons (GPL-3.0), code from KDE Plasma (GPL-2.0+) and the Inter font (OFL). Golden Gate is not affiliated with Apple.",
+    OpenDialog(L"About", L"Version 2.6.1\n\nA desktop layer that runs beside Windows. Nothing in Windows is patched.\n\nFree software under the GPL-3.0. Includes Bibata cursors and MacTahoe icons (GPL-3.0), code from KDE Plasma (GPL-2.0+) and the Inter font (OFL). Golden Gate is not affiliated with Apple.",
                L"OK", nullptr, true);
 }

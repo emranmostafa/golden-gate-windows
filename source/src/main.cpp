@@ -211,6 +211,7 @@ static void RebuildLayout() {
     ControlCenterHide();
     MenuBarStop(); if (g_set.menubar) MenuBarStart();
     DockStop(); if (g_set.dock) DockStart();
+    if (!g_set.menubar && !g_set.dock) WindowGapsApply();
     TaskbarApply();
 }
 static LRESULT CALLBACK WatchProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -490,7 +491,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     g_builtLayout = MonitorLayout();
     if (g_set.menubar) MenuBarStart();
     if (g_set.dock) DockStart();
+    if (!g_set.menubar && !g_set.dock) WindowGapsApply();
     TaskbarApply();
+    WindowCornersApply();
     AutostartSync();   // make sure the sign-in task exists (runs in the background)
     CaffeineSet(g_set.caffeine);
     ClipboardStart();
@@ -531,6 +534,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmd, int) {
     if (g_minHook) UnhookWinEvent(g_minHook);
     FlyoutHooksStop();
     KeysStop();
+    WindowGapsStop();
+    WindowCornersStop();   // every window back to Windows' own corners
     UnregisterHotkeys();
     PointerGrowStop();   // never leave a shake-enlarged arrow behind
     ClipboardStop();

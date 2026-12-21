@@ -163,6 +163,14 @@ static void IniPut(const wchar_t *sec, const wchar_t *key, const std::wstring &v
 }
 static void IniPutInt(const wchar_t *sec, const wchar_t *key, int v) { IniPut(sec, key, std::to_wstring(v)); }
 
+// gaps and spacing move in steps of 2 px: a value saved before that is rounded up
+static int Even(int v) { return (v + 1) & ~1; }
+
+void GapSync() {
+    g_set.panelGap = g_set.dockGap = g_set.gap;
+    g_set.windowGap = g_set.gapWindows ? g_set.gap : 0;
+}
+
 void LoadSettings() {
     Settings d;
     Settings &s = g_set;
@@ -183,19 +191,21 @@ void LoadSettings() {
     s.clockCenter = IniInt(L"menubar", L"center", d.clockCenter);
     s.showBattery = IniInt(L"menubar", L"battery", d.showBattery);
     s.panelHeight = std::max(22, std::min(56, IniInt(L"menubar", L"height", d.panelHeight)));
-    s.panelGap = std::max(0, std::min(20, IniInt(L"menubar", L"gap", d.panelGap)));
     s.panelRound = std::max(0, std::min(100, IniInt(L"menubar", L"round", d.panelRound)));
     s.panelSpacing = std::max(8, std::min(32, IniInt(L"menubar", L"spacing", d.panelSpacing)));
+    s.panelSpacing = Even(s.panelSpacing);
     s.panelText = std::max(80, std::min(140, IniInt(L"menubar", L"text", d.panelText)));
+    s.ncRound = std::max(0, std::min(24, IniInt(L"menubar", L"ncRound", d.ncRound)));
     s.panelGlass = std::max(0, std::min(100, IniInt(L"menubar", L"glass", d.panelGlass)));
     s.panelTint = std::max(0, std::min(100, IniInt(L"menubar", L"tint", d.panelTint)));
-    s.glassPreset = std::max(0, std::min(2, IniInt(L"menubar", L"glasspreset", d.glassPreset)));
+    s.glassPreset = std::max(0, std::min(3, IniInt(L"menubar", L"glasspreset", d.glassPreset)));
+    s.solidColor = (unsigned)IniInt(L"menubar", L"solidColor", (int)d.solidColor);
     s.dock = IniInt(L"dock", L"enabled", d.dock);
     s.dlStyle = std::max(0, std::min(2, IniInt(L"dock", L"downloads", d.dlStyle)));
     s.iconStyle = std::max(0, std::min(1, IniInt(L"dock", L"iconstyle", d.iconStyle)));
     s.dockRound = std::max(0, std::min(100, IniInt(L"dock", L"round", d.dockRound)));
-    s.dockGap = std::max(0, std::min(24, IniInt(L"dock", L"gap", d.dockGap)));
     s.dockSpacing = std::max(0, std::min(20, IniInt(L"dock", L"spacing", d.dockSpacing)));
+    s.dockSpacing = Even(s.dockSpacing);
     s.dockMagnify = IniInt(L"dock", L"magnify", d.dockMagnify);
     s.dockDotColor = (unsigned)IniInt(L"dock", L"dotColor", (int)d.dockDotColor);
     s.dockAutohide = IniInt(L"dock", L"autohide", d.dockAutohide);
@@ -222,6 +232,15 @@ void LoadSettings() {
     s.shakeFind = IniInt(L"features", L"shakeFind", d.shakeFind);
     s.caffeine = IniInt(L"features", L"caffeine", d.caffeine);
     s.taskbar = IniInt(L"windows", L"taskbar", d.taskbar);
+    // one gap for everything; before 2.6.1 the panel, the Dock and windows each had their own
+    int oldWin = IniInt(L"windows", L"gap", 0), oldPanel = IniInt(L"menubar", L"gap", -1);
+    int g = IniInt(L"layout", L"gap", -1);
+    if (g < 0) g = oldWin > 0 ? oldWin : oldPanel >= 0 ? oldPanel : d.gap;
+    s.gap = Even(std::max(0, std::min(24, g)));
+    s.gapWindows = IniInt(L"layout", L"windows", oldWin > 0 ? 1 : (int)d.gapWindows) != 0;
+    GapSync();
+    s.windowCorners = std::max(0, std::min(3, IniInt(L"windows", L"corners", d.windowCorners)));
+    s.fillMaximized = IniInt(L"windows", L"fillMax", d.fillMaximized) != 0;
     s.startAtLogin = IniInt(L"windows", L"startAtLogin", d.startAtLogin);
 }
 
@@ -245,18 +264,18 @@ void SaveSettings() {
     IniPutInt(L"menubar", L"center", s.clockCenter);
     IniPutInt(L"menubar", L"battery", s.showBattery);
     IniPutInt(L"menubar", L"height", s.panelHeight);
-    IniPutInt(L"menubar", L"gap", s.panelGap);
     IniPutInt(L"menubar", L"round", s.panelRound);
     IniPutInt(L"menubar", L"spacing", s.panelSpacing);
     IniPutInt(L"menubar", L"text", s.panelText);
     IniPutInt(L"menubar", L"glass", s.panelGlass);
     IniPutInt(L"menubar", L"tint", s.panelTint);
     IniPutInt(L"menubar", L"glasspreset", s.glassPreset);
+    IniPutInt(L"menubar", L"ncRound", s.ncRound);
+    IniPutInt(L"menubar", L"solidColor", (int)s.solidColor);
     IniPutInt(L"dock", L"enabled", s.dock);
     IniPutInt(L"dock", L"downloads", s.dlStyle);
     IniPutInt(L"dock", L"iconstyle", s.iconStyle);
     IniPutInt(L"dock", L"round", s.dockRound);
-    IniPutInt(L"dock", L"gap", s.dockGap);
     IniPutInt(L"dock", L"spacing", s.dockSpacing);
     IniPutInt(L"dock", L"magnify", s.dockMagnify);
     IniPutInt(L"dock", L"dotColor", (int)s.dockDotColor);
@@ -277,6 +296,10 @@ void SaveSettings() {
     IniPutInt(L"features", L"shakeFind", s.shakeFind);
     IniPutInt(L"features", L"caffeine", s.caffeine);
     IniPutInt(L"windows", L"taskbar", s.taskbar);
+    IniPutInt(L"layout", L"gap", s.gap);
+    IniPutInt(L"layout", L"windows", s.gapWindows);
+    IniPutInt(L"windows", L"corners", s.windowCorners);
+    IniPutInt(L"windows", L"fillMax", s.fillMaximized);
     IniPutInt(L"windows", L"startAtLogin", s.startAtLogin);
     AutostartSync();
 }
